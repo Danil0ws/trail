@@ -7,10 +7,11 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use trail_base::EventStream;
 
 use crate::{
     IosDeviceActivitySignal, IosDeviceChannel, IosDeviceChannelEventHandler, IosDeviceGenerationAttachments,
-    IosDeviceServiceFailure, IosDeviceServices,
+    IosDeviceServiceFailure, IosDeviceServices, no_changes,
 };
 
 /// One log entry of the device's `os_trace_relay`, as the library delivers it.
@@ -69,8 +70,8 @@ pub enum IosDeviceLogLines {
 /// others share.
 #[async_trait]
 pub trait IosDeviceLogServices: Send + Sync {
-    /// Opens the live stream. `pid` filters on the device (only that process); `None` streams the
-    /// whole device. `events` is called from the generation's thread with `Element` = one
+    /// Opens the live stream. `pid` keeps only that process; `None` is the whole device. Without
+    /// debug lines every reader of the generation shares one stream of the whole device, filtered in the library. `events` is called from the generation's thread with `Element` = one
     /// `IosDeviceLogBatch` (JSON), then `Ended`; it must not block. `close()` of the channel ends the
     /// stream: no event after it returns.
     async fn open_log_stream(
@@ -103,6 +104,12 @@ pub trait IosDeviceLogsConnection: Send + Sync {
     /// to look for the application's process again. No timer does it.
     fn activity(&self) -> Arc<IosDeviceActivitySignal> {
         Arc::new(IosDeviceActivitySignal::new())
+    }
+
+    /// Signals when the Session's selected application changes. A launch selects its app after
+    /// `activity` fired, so the log companion needs both.
+    fn selected_application_changes(&self) -> EventStream<()> {
+        no_changes()
     }
 
     /// The Session's selected application (the app under test), `None` when there is none.

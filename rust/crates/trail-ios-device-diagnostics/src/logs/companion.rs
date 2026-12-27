@@ -1,6 +1,6 @@
 //! The passive log companion of the application under test: while a Session generation of a physical
-//! device lives, it keeps one `os_trace_relay` stream open, filtered on the device to the
-//! application's pid, and feeds the generation's log ring. That is what lets a backfill answer with
+//! device lives, it follows the application's pid on the `os_trace_relay` stream the generation's
+//! readers share, and feeds the generation's log ring. That is what lets a backfill answer with
 //! the lines of the last seconds even when nobody was following (the first backfill after the app
 //! crashed, for example).
 //!
@@ -10,10 +10,16 @@
 //! The application is the Session's selected one; with none, nothing is streamed. Nothing polls: the
 //! companion looks the pid up again, with one process read, on
 //! - the connection's activity signal (Trail launched, activated, opened a URL or sent input),
+//! - a change of the selected application,
 //! - the end of the followed process (the termination monitor), and
 //! - the end of its own log stream.
 //!
 //! A relaunch the person does by hand while no Trail action follows is seen at the next one of these.
+//!
+//! The stream costs the phone part of a core for as long as it is open. When for `idle` Trail did
+//! nothing on the device and nobody touched the application on the phone itself, the companion stops
+//! following; the next action of Trail starts it again. Lines of the time in between are not in the
+//! ring, and its coverage says so.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,8 +33,8 @@ use trail_base::{
     event_stream,
 };
 use trail_ios_device_contracts::{
-    IosDeviceActivitySignal, IosDeviceChannel, IosDeviceChannelEvent, IosDeviceLogBatch, IosDeviceLogLines,
-    IosDeviceLogsConnection,
+    IosDeviceActivitySignal, IosDeviceChannel, IosDeviceChannelEvent, IosDeviceLogBatch, IosDeviceLogEntry,
+    IosDeviceLogLines, IosDeviceLogsConnection,
 };
 use trail_logging::LogValue;
 use trail_session::{PassiveSessionAccess, SessionGenerationEvent};
@@ -52,6 +58,7 @@ fn lock<T>(cell: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct IosDeviceLogCompanion {
     policy: IosDeviceToolsPolicy,
     failure_cooldown: Duration,
+    idle: Duration,
     now: IosDeviceDiagnosticsClock,
 }
 
@@ -80,6 +87,8 @@ struct Open {
     feed: IosDeviceLogRingFeed,
     stream_ended: Arc<AtomicBool>,
     process_ended: Arc<AtomicBool>,
+    /// The application got a touch since the last idle check.
+    touched: Arc<AtomicBool>,
 }
 
 /// The generation the loop follows.
@@ -95,8 +104,17 @@ struct Followed {
 impl IosDeviceLogCompanion {
     pub const DEFAULT_FAILURE_COOLDOWN: Duration = Duration::from_secs(10);
 
-    pub fn new(policy: IosDeviceToolsPolicy, failure_cooldown: Duration, now: IosDeviceDiagnosticsClock) -> Self {
-        Self { policy, failure_cooldown, now }
+    /// How long the companion follows after the last use of the device. A touch on the phone counts
+    /// when the time runs out, so after one it follows for up to twice as long.
+    pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);
+
+    pub fn new(
+        policy: IosDeviceToolsPolicy,
+        failure_cooldown: Duration,
+        idle: Duration,
+        now: IosDeviceDiagnosticsClock,
+    ) -> Self {
+        Self { policy, failure_cooldown, idle, now }
     }
 
     /// Follows the generations of one device (the Runtime's `session_generations`) until the stream
@@ -144,7 +162,7 @@ impl IosDeviceLogCompanion {
             () = stop.cancelled() => return,
             observation = observed => observation,
         };
-        let (ring, activity) = match observation {
+        let (ring, activity, mut selections) = match observation {
             Ok(observation) => observation,
             Err(error) => {
                 IosDeviceToolsLog::LOGS.debug(
@@ -166,6 +184,12 @@ impl IosDeviceLogCompanion {
             }
             forward.finish();
         });
+        let forward = wake.clone();
+        let _selection_forwarder = OwnedTask::spawn(async move {
+            while selections.next().await.is_some() {
+                forward.send(());
+            }
+        });
         wake.send(());
 
         let mut followed = Followed { access, ring, wake, stop: stop.clone(), open: None, last_failure: None };
@@ -174,6 +198,15 @@ impl IosDeviceLogCompanion {
                 biased;
                 () = stop.cancelled() => None,
                 trigger = triggers.next() => trigger,
+                () = tokio::time::sleep(self.idle), if followed.open.is_some() => {
+                    if followed.open.as_ref().is_some_and(|open| open.touched.swap(false, Ordering::AcqRel)) {
+                        continue;
+                    }
+                    if let Some(current) = followed.open.take() {
+                        Self::close(current, &followed.ring, &device_id).await;
+                    }
+                    continue;
+                }
             };
             if trigger.is_none() {
                 break;
@@ -199,12 +232,12 @@ impl IosDeviceLogCompanion {
         }
     }
 
-    /// What the generation's borrow shows: the ring and the activity signal.
+    /// What the generation's borrow shows: the ring, the activity signal and the selection's changes.
     async fn observe(
         &self,
         access: &PassiveSessionAccess,
         device_id: &DeviceId,
-    ) -> TrailResult<(Arc<IosDeviceLogRing>, Arc<IosDeviceActivitySignal>)> {
+    ) -> TrailResult<(Arc<IosDeviceLogRing>, Arc<IosDeviceActivitySignal>, EventStream<()>)> {
         let (policy, now, device_id) = (self.policy, self.now.clone(), device_id.clone());
         IosDeviceToolCall::run_passive(
             access,
@@ -213,6 +246,7 @@ impl IosDeviceLogCompanion {
                 Ok::<_, IosDeviceCallError>((
                     IosDeviceLogRing::of(connection.as_ref(), &policy, &now),
                     connection.activity(),
+                    connection.selected_application_changes(),
                 ))
             },
         )
@@ -309,6 +343,7 @@ impl IosDeviceLogCompanion {
         let feed = followed.ring.begin(Some(pid));
         let stream_ended = Arc::new(AtomicBool::new(false));
         let process_ended = Arc::new(AtomicBool::new(false));
+        let touched = Arc::new(AtomicBool::new(false));
         // The borrow can fail after the device opened a channel (the generation went away
         // meanwhile): the cells let this side close what was opened.
         let opened_log = ChannelCell::default();
@@ -318,6 +353,7 @@ impl IosDeviceLogCompanion {
             let (ring, wake) = (followed.ring.clone(), followed.wake.clone());
             let (stream_ended, process_ended) = (stream_ended.clone(), process_ended.clone());
             let (opened_log, opened_monitor) = (opened_log.clone(), opened_monitor.clone());
+            let touched = touched.clone();
             let (error_device, device_id) = (device_id.clone(), device_id.clone());
             IosDeviceToolCall::run_passive(
                 &followed.access,
@@ -331,7 +367,7 @@ impl IosDeviceLogCompanion {
                             Some(pid),
                             IosDeviceLogLines::AllButDebug,
                             Arc::new(move |event| {
-                                if Self::handle(event, &ring, &log_device) {
+                                if Self::handle(event, &ring, &log_device, &touched) {
                                     stream_ended.store(true, Ordering::Release);
                                     log_wake.send(());
                                 }
@@ -374,7 +410,7 @@ impl IosDeviceLogCompanion {
         let monitor = lock(&opened_monitor).take();
         match (borrowed, log_channel) {
             (Ok(()), Some(log_channel)) => {
-                Ok(Open { application_id, log_channel, monitor, feed, stream_ended, process_ended })
+                Ok(Open { application_id, log_channel, monitor, feed, stream_ended, process_ended, touched })
             }
             (borrowed, log_channel) => {
                 followed.ring.end(feed);
@@ -406,13 +442,29 @@ impl IosDeviceLogCompanion {
         }
     }
 
+    /// UIKit writes these lines in the application's own log for every touch it gets, whoever made it,
+    /// and none while nobody uses it.
+    fn is_touch(entry: &IosDeviceLogEntry) -> bool {
+        entry.subsystem.as_deref() == Some("com.apple.UIKit") && entry.category.as_deref() == Some("EventDispatch")
+    }
+
     /// Runs on the generation's thread: decodes and keeps, never blocks. True when the stream ended.
     /// A line that cannot be decoded is logged without its text.
-    fn handle(event: IosDeviceChannelEvent, ring: &IosDeviceLogRing, device_id: &DeviceId) -> bool {
+    fn handle(
+        event: IosDeviceChannelEvent,
+        ring: &IosDeviceLogRing,
+        device_id: &DeviceId,
+        touched: &AtomicBool,
+    ) -> bool {
         match event {
             IosDeviceChannelEvent::Element(data) => {
                 match IosDeviceLogBatch::decode(&data) {
-                    Ok(batch) => ring.append_batch(&batch),
+                    Ok(batch) => {
+                        if batch.entries.iter().any(Self::is_touch) {
+                            touched.store(true, Ordering::Release);
+                        }
+                        ring.append_batch(&batch);
+                    }
                     Err(error) => IosDeviceToolsLog::LOGS.debug(
                         "a log companion batch could not be decoded",
                         &[("device", LogValue::id(device_id.as_str())), ("error", LogValue::error(&error))],
@@ -443,9 +495,14 @@ impl IosDeviceDiagnosticsProvider {
     /// `session_generations` of that device) ends or the future is dropped. It creates no Session and
     /// holds no lease.
     pub async fn run_log_companion(&self, generations: EventStream<SessionGenerationEvent>) {
-        IosDeviceLogCompanion::new(self.policy, IosDeviceLogCompanion::DEFAULT_FAILURE_COOLDOWN, self.now.clone())
-            .run(generations)
-            .await;
+        IosDeviceLogCompanion::new(
+            self.policy,
+            IosDeviceLogCompanion::DEFAULT_FAILURE_COOLDOWN,
+            IosDeviceLogCompanion::DEFAULT_IDLE,
+            self.now.clone(),
+        )
+        .run(generations)
+        .await;
     }
 }
 

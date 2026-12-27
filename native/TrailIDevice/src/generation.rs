@@ -3,9 +3,9 @@
 //!
 //! Each generation owns a dedicated OS thread with a current-thread tokio runtime: the jktcp
 //! adapter spawns its pump task on the runtime that creates it, so everything that touches the
-//! tunnel lives on that thread. Swift talks to it through a request channel; the lock state and
-//! the tunnel liveness are atomics Swift reads without a round trip, and every change of either
-//! is pushed to Swift through the event callback given at open (no poll on the Swift side).
+//! tunnel lives on that thread. The daemon talks to it through a request channel; the lock state and
+//! the tunnel liveness are atomics the daemon reads without a round trip, and every change of either
+//! is pushed to the daemon through the event callback given at open (no poll on the daemon's side).
 //!
 //! Trail never unlocks the device: the lock monitor only reads `PasswordProtected` and
 //! listens to SpringBoard's lock-state notification.
@@ -36,6 +36,11 @@ use crate::remote_ax::{OpenCommand as RemoteAxOpen, RemoteAxHost};
 use crate::tools::{ToolsCommand, ToolsMsg, run_tools};
 use crate::{classify, json_string};
 
+/// The largest IP packet sent to the device. The device agrees on 16000 bytes, which is what it sends, but one
+/// of about 8250 bytes or more (iOS 27.3, over USB) stops the whole tunnel: no upload would ever finish.
+const MAX_SENT_PACKET: u16 = 4096;
+/// The IPv6 and TCP headers of a packet.
+const PACKET_HEADERS: usize = 40 + 20;
 /// Whole budget to bring a generation up (usbmuxd, lockdown TLS, CoreDeviceProxy, tunnel, RSD).
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Budget of one functional round trip over the tunnel.
@@ -99,7 +104,7 @@ pub(crate) enum Request {
     Capture(CaptureCommand),
 }
 
-/// The callback and its context, moved to the generation thread. The context is Swift's: it stays
+/// The callback and its context, moved to the generation thread. The context is the caller's: it stays
 /// valid until close returns, which joins that thread.
 #[derive(Clone, Copy)]
 pub(crate) struct EventSink {
@@ -127,7 +132,7 @@ impl EventSink {
     }
 }
 
-/// Opaque handle Swift holds for one generation.
+/// Opaque handle the daemon holds for one generation.
 pub struct TrailIDeviceGeneration {
     requests: Option<mpsc::UnboundedSender<Request>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -373,7 +378,7 @@ pub(crate) enum MonitorSignal {
 }
 
 /// Whether the generation's tunnel survived a failed call: `Alive` keeps the failure contained to the
-/// call; `Lost` means the generation is gone and Swift retires the Session.
+/// call; `Lost` means the generation is gone and the daemon retires the Session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tunnel {
     Alive,
@@ -422,7 +427,7 @@ type BoxFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// Who waits for the tunnel check in flight.
 #[derive(Default)]
 struct CheckWaiters {
-    /// Swift pings (`Request::Ping`): they want the round trip's milliseconds.
+    /// The daemon pings (`Request::Ping`): they want the round trip's milliseconds.
     pings: Vec<oneshot::Sender<Result<u128, Failure>>>,
     /// Actors' probes (`MonitorSignal::CheckTunnel(Some(_))`): they want alive or lost.
     probes: Vec<oneshot::Sender<Tunnel>>,
@@ -459,7 +464,7 @@ struct CheckOutcome {
     lost: bool,
     /// The lock monitor asked and the tunnel holds: subscribe to the lock notification again.
     resubscribe: bool,
-    /// The cause to log when the failed check was one of the monitor's or an actor's (a Swift ping gets it as
+    /// The cause to log when the failed check was one of the monitor's or an actor's (a caller's ping gets it as
     /// its own answer).
     failure_detail: Option<String>,
 }
@@ -725,7 +730,7 @@ impl Generation {
                 () = &mut capture_actor, if !capture_done => { capture_done = true; }
             }
         }
-        // The tunnel is gone: nothing left to monitor. Answer until Swift closes the generation.
+        // The tunnel is gone: nothing left to monitor. Answer until the daemon closes the generation.
         drop(checks);
         drop(subscription);
         let _ = live.adapter.close().await;
@@ -818,6 +823,11 @@ async fn connect(udid: &str, want_usb: bool) -> Result<(Live, RsdHandshake, Box<
     tunnel_up(provider).await
 }
 
+/// The largest TCP payload to send in one packet of a tunnel whose handshake agreed on `mtu`.
+fn sent_segment_size(mtu: u16) -> usize {
+    usize::from(mtu.min(MAX_SENT_PACKET)).saturating_sub(PACKET_HEADERS)
+}
+
 async fn tunnel_up(provider: Box<dyn IdeviceProvider>) -> Result<(Live, RsdHandshake, Box<dyn IdeviceProvider>), Failure> {
     // No pairing record means the device does not trust this Mac (never did, or the trust was cleared).
     // Asked here because the proxy below fails on it with a generic error, which would read as a
@@ -829,10 +839,10 @@ async fn tunnel_up(provider: Box<dyn IdeviceProvider>) -> Result<(Live, RsdHands
 
     let proxy = CoreDeviceProxy::connect(&*provider).await.map_err(|error| classify(&error))?;
     let rsd_port = proxy.tunnel_info().server_rsd_port;
-    let mut adapter = proxy
-        .create_software_tunnel()
-        .map_err(|error| classify(&error))?
-        .to_async_handle();
+    let segment = sent_segment_size(proxy.tunnel_info().mtu);
+    let mut tunnel = proxy.create_software_tunnel().map_err(|error| classify(&error))?;
+    tunnel.set_mss(segment);
+    let mut adapter = tunnel.to_async_handle();
     let rsd = adapter
         .connect(rsd_port)
         .await
@@ -939,6 +949,13 @@ mod tests {
     fn probe(alive: bool) -> (TunnelProbe, mpsc::UnboundedReceiver<MonitorSignal>) {
         let (signals, receiver) = mpsc::unbounded_channel();
         (TunnelProbe { signals, alive: Arc::new(AtomicBool::new(alive)) }, receiver)
+    }
+
+    #[test]
+    fn a_sent_packet_stays_below_what_stops_the_tunnel_whatever_the_device_agrees_on() {
+        assert_eq!(sent_segment_size(16000) + PACKET_HEADERS, 4096);
+        assert_eq!(sent_segment_size(1280), 1220);
+        assert_eq!(sent_segment_size(40), 0);
     }
 
     #[test]

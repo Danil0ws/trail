@@ -1,0 +1,45 @@
+[package]
+name = "trail-mcp"
+description = "The Trail MCP server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# One program for every file of tests/: see tests/suite.rs.
+autotests = false
+
+[lib]
+# No examples in its documentation: nothing to run.
+doctest = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[dependencies]
+trail-base.workspace = true
+trail-api.workspace = true
+trail-client.workspace = true
+trail-client-models.workspace = true
+trail-support-export.workspace = true
+futures-util.workspace = true
+trail-host.workspace = true
+uuid.workspace = true
+trail-logging.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation = "1"
+time.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+
+[dev-dependencies]
+trail-test-features.workspace = true
+tempfile.workspace = true
+trail-base = { workspace = true, features = ["testing"] }
+trail-workspace.workspace = true
+
+[lints]
+workspace = true

@@ -264,6 +264,56 @@ class RunnerInputModelsTest {
   }
 
   @Test
+  fun aFingerThatLandsLateStillTravelsTheWholePath() {
+    val landed = 6_000L
+    for (hold in listOf(0L, 500L)) {
+      val start = movementStart(downTimeMilliseconds = 1_000, holdMilliseconds = hold, landedMilliseconds = landed)
+      val frames = syntheticMoveFrames(start, durationMilliseconds = 700)
+      assertEquals("hold=$hold", 0, dueMoveFrame(frames, 0, landed))
+      assertEquals("hold=$hold", 0.0, moveProgress(start, 700, landed), 0.0)
+    }
+    assertEquals(1_500L, movementStart(downTimeMilliseconds = 1_000, holdMilliseconds = 500, landedMilliseconds = 1_500))
+  }
+
+  @Test
+  fun aLateFrameIsWhereTheFingerIsByThen() {
+    assertEquals(0.5, moveProgress(1_000, 700, 1_350), 0.0)
+    assertEquals(0.54, moveProgress(1_000, 700, 1_378), 0.0)
+    assertEquals(1.0, moveProgress(1_000, 700, 1_900), 0.0)
+    for (frame in syntheticMoveFrames(movementBaseMilliseconds = 1_000, durationMilliseconds = 700)) {
+      assertEquals(frame.progress, moveProgress(1_000, 700, frame.eventTimeMilliseconds), 0.001)
+    }
+  }
+
+  @Test
+  fun anAppSlowerThanTheFramesGetsFewerOfThemInTheSameTime() {
+    val frames = syntheticMoveFrames(movementBaseMilliseconds = 0, durationMilliseconds = 700)
+    fun send(millisecondsPerFrame: Long): Pair<List<Int>, Long> {
+      var now = 0L
+      var next = 0
+      val sent = mutableListOf<Int>()
+      while (next < frames.size) {
+        val due = dueMoveFrame(frames, next, now)
+        now = maxOf(now, frames[due].eventTimeMilliseconds) + millisecondsPerFrame
+        sent += due
+        next = due + 1
+      }
+      return sent to now
+    }
+
+    val (prompt, _) = send(millisecondsPerFrame = 5)
+    assertEquals(frames.indices.toList(), prompt)
+
+    val (slow, finishedAt) = send(millisecondsPerFrame = 28)
+    assertEquals(frames.lastIndex, slow.last())
+    assertTrue("a slow app still gets a path of $slow", slow.size in 20..30)
+    assertTrue("finished at $finishedAt", finishedAt <= 700 + 28)
+
+    val (stuck, _) = send(millisecondsPerFrame = 5_000)
+    assertEquals(listOf(0, frames.lastIndex), stuck)
+  }
+
+  @Test
   fun `directed edits require a unique identifier and a node action even for ASCII`() {
     val field = target(identifier = "field", role = "textField")
     requireDirectedTextAction(field, true)
@@ -275,6 +325,24 @@ class RunnerInputModelsTest {
       }
       assertEquals(RunnerCommandError.TARGET_NOT_ACTIONABLE, error.code)
     }
+  }
+
+  @Test
+  fun `a password field is filled whole, never inserted into`() {
+    requireInsertableField(password = true, replaces = true)
+    requireInsertableField(password = false, replaces = false)
+    val error = assertThrows(RunnerCommandError::class.java) {
+      requireInsertableField(password = true, replaces = false)
+    }
+    assertEquals(RunnerCommandError.TARGET_NOT_ACTIONABLE, error.code)
+  }
+
+  @Test
+  fun `a web field's placeholder comes from the supplemental description when the hint is empty`() {
+    assertEquals("Payer name", fieldHint(hint = "", supplement = "Payer name"))
+    assertEquals("Payer name", fieldHint(hint = null, supplement = "Payer name"))
+    assertEquals("Email", fieldHint(hint = "Email", supplement = "Work address"))
+    assertEquals(null, fieldHint(hint = "", supplement = ""))
   }
 
   @Test

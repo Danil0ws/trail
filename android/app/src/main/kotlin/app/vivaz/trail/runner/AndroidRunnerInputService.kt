@@ -208,7 +208,8 @@ internal class AndroidRunnerInputService(
         }
         val text = request.text
         if (request.kind == "type" || request.kind == "fill") {
-          requireDirectedTextAction(target, node.supportsSetText && !node.password)
+          requireDirectedTextAction(target, node.supportsSetText)
+          requireInsertableField(node.password, replaces = request.kind == "fill")
         }
         val point = bounds.center()
         val resolution = nativeElementResolution(target, bounds, geometry.scale)
@@ -662,7 +663,7 @@ private class AndroidInputDispatcher(
       refresh = { node.refresh() },
       ready = {
         node.focusState().isFocusedEditable && node.packageName == applicationID &&
-          node.snapshot().matches(target) && node.supportsSetText && !node.password
+          node.snapshot().matches(target) && node.supportsSetText && (replace || !node.password)
       },
       write = {
         val value = if (replace) text else initial.inserting(text, node.editingState())
@@ -671,6 +672,9 @@ private class AndroidInputDispatcher(
         value
       },
     )
+    // A password's text is never read, so nothing tells whether it holds what was written: the host
+    // reports the field as secure, without a value.
+    if (node.password) return@withFocusedElement
     val observed = awaitWrittenText(
       before = initial.text,
       written = replacement,
@@ -883,20 +887,22 @@ private class AndroidInputDispatcher(
       downTime,
     )
     if (holdMilliseconds > 0) SystemClock.sleep(holdMilliseconds)
-    val movementBase = if (holdMilliseconds > 0) {
-      max(downTime + holdMilliseconds, SystemClock.uptimeMillis())
-    } else {
-      downTime
-    }
-    syntheticMoveFrames(movementBase, durationMilliseconds).forEach { frame ->
-      val point = RunnerPixelPoint(
-        x = (from.x.toDouble() + (to.x - from.x) * frame.progress).toFloat(),
-        y = (from.y.toDouble() + (to.y - from.y) * frame.progress).toFloat(),
-      )
+    val movementBase = movementStart(downTime, holdMilliseconds, SystemClock.uptimeMillis())
+    val frames = syntheticMoveFrames(movementBase, durationMilliseconds)
+    var next = 0
+    while (next < frames.size) {
+      val due = dueMoveFrame(frames, next, SystemClock.uptimeMillis())
+      val frame = frames[due]
+      next = due + 1
       val eventTime = pacedMotionEventTimeMilliseconds(
         targetMilliseconds = frame.eventTimeMilliseconds,
         nowMilliseconds = SystemClock::uptimeMillis,
         sleepMilliseconds = SystemClock::sleep,
+      )
+      val progress = moveProgress(movementBase, durationMilliseconds, eventTime)
+      val point = RunnerPixelPoint(
+        x = (from.x.toDouble() + (to.x - from.x) * progress).toFloat(),
+        y = (from.y.toDouble() + (to.y - from.y) * progress).toFloat(),
       )
       inject(
         motion(downTime, eventTime, MotionEvent.ACTION_MOVE, point),
@@ -1113,7 +1119,7 @@ private class AndroidInputNode(val node: AccessibilityNodeInfo) : AutoCloseable 
     val isPassword = node.isPassword
     val bounds = Rect().also(node::getBoundsInScreen)
     RunnerInputNodeSnapshot(
-      accessibilityIdentifier = if (isPassword) null else node.viewIdResourceName,
+      accessibilityIdentifier = node.viewIdResourceName,
       label = if (isPassword) null else node.contentDescription?.toString(),
       title = null,
       text = if (isPassword) null else node.text?.toString(),
@@ -1121,7 +1127,7 @@ private class AndroidInputNode(val node: AccessibilityNodeInfo) : AutoCloseable 
       password = isPassword,
       enabled = node.isEnabled,
       visibleBoundsInPixels = RunnerPixelRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
-      placeholder = if (isPassword) null else node.hintText?.toString(),
+      placeholder = if (isPassword) null else node.fieldHint(),
     )
   }
 

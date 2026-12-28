@@ -130,6 +130,45 @@ static void DeviceTimeUsesTheObservedInstantAndTheDeviceZone()
     finally { UI.Language = original; }
 }
 
+static void AStillFrameOccupiesTheWholeMediaInterval()
+{
+    var time = new ManualPlaybackTime();
+    var timeline = new PlaybackTimeline(time);
+    var media = TimeSpan.FromSeconds(1);
+    var capture = TimeSpan.FromMilliseconds(2441);
+    timeline.Seek(TimeSpan.Zero);
+    timeline.Start(TimeSpan.Zero);
+    time.Advance(420);
+    Expect(TimeSpan.FromMilliseconds(420), timeline.Position, "Position advances without another sample");
+    timeline.Pause();
+    time.Advance(1100);
+    Expect(TimeSpan.FromMilliseconds(420), timeline.Position, "Pausing freezes the playhead");
+    timeline.Start(timeline.Position);
+    time.Advance(130);
+    Expect(TimeSpan.FromMilliseconds(550), timeline.Position, "Resume includes the held interval");
+    timeline.Seek(capture * .55);
+    timeline.Duration = media;
+    Expect(media, timeline.Position, "A shorter MP4 bounds the presentation time");
+    Expect(media.Ticks - 1, SilentVideo.SeekTicks(capture * .55, media), "The end is outside the seekable range");
+    Expect(0L, SilentVideo.SeekTicks(TimeSpan.Zero, media), "Rewind");
+    Expect(0L, SilentVideo.SeekTicks(media, TimeSpan.Zero), "Empty media has no seekable interval");
+    timeline.Seek(media * .55);
+    time.Advance(200);
+    Expect(TimeSpan.FromMilliseconds(550), timeline.Position, "Paused seek holds the requested instant");
+    timeline.Start(timeline.Position);
+    time.Advance(600);
+    Expect(media, timeline.Position, "Presentation stops at the end of the file");
+
+    var tail = TimeSpan.FromMilliseconds(5871);
+    timeline.Duration = tail;
+    timeline.Seek(TimeSpan.FromSeconds(4));
+    timeline.Start(timeline.Position);
+    time.Advance(1200);
+    Expect(TimeSpan.FromMilliseconds(5200), timeline.Position, "The last frame can last past its timestamp");
+    timeline.Pause();
+    Expect(TimeSpan.FromMilliseconds(5200).Ticks, SilentVideo.SeekTicks(timeline.Position, tail), "Seek inside the held frame");
+}
+
 static void SurfaceRotationAccountsForOrientationLockedContent()
 {
     Expect(1, Shell.RelativeTurns(2, 1), "Landscape content on an upside-down device");
@@ -261,7 +300,16 @@ await StreamControlsWaitForTheirOwnReplyAndKeepGestureBoundaries();
 CaptureDatesUseTheFoundationEpochOrAnAbsoluteTimestamp();
 StoppingAScenarioDoesNotMarkTheInterruptedStepAsFailed();
 ThePillTracksSelectionIndependentlyOfTheObservedApp();
+AStillFrameOccupiesTheWholeMediaInterval();
 DeviceTimeUsesTheObservedInstantAndTheDeviceZone();
 SurfaceRotationAccountsForOrientationLockedContent();
 OnlyAnInterruptedSubscriptionGetsABoundedRetry();
 Console.WriteLine("Trail Desktop regression checks passed.");
+
+sealed class ManualPlaybackTime : TimeProvider
+{
+    long timestamp;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => timestamp;
+    public void Advance(int milliseconds) => timestamp += milliseconds * TimeSpan.TicksPerMillisecond;
+}

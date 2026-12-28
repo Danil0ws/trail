@@ -17,12 +17,25 @@ internal sealed class SilentVideo(string path)
     private const int Error = 1, EndOfStream = 2, FormatChanged = 0x20;
     private static readonly Guid Duration = new("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
 
+    // Unlike the slider, the reader cannot address the end of the presentation.
+    internal static long SeekTicks(TimeSpan start, TimeSpan? duration) =>
+        duration is { } end ? Math.Min(start.Ticks, Math.Max(0, end.Ticks - 1)) : start.Ticks;
+
+    static TimeSpan? MediaDuration(IMFSourceReader reader)
+    {
+        int result = reader.GetPresentationAttribute(MediaSource, Duration, out var duration);
+        if (result == MissingAttribute) return null;
+        Marshal.ThrowExceptionForHR(result);
+        if (duration.Type != (ushort)VarEnum.VT_UI8 || duration.Ticks < 0) throw new InvalidDataException();
+        return TimeSpan.FromTicks(duration.Ticks);
+    }
+
     // Keep the synchronous reader on one worker. A synchronous frame sink also
     // bounds the number of pending pictures when the UI thread is busy.
-    public Task PlayAsync(Action<BitmapSource, TimeSpan> frame, CancellationToken ct, TimeSpan start = default)
-        => Task.Run(() => Play(frame, ct, start), ct);
+    public Task PlayAsync(Action<BitmapSource, TimeSpan> frame, CancellationToken ct, TimeSpan start = default,
+        Action<TimeSpan>? opened = null) => Task.Run(() => Play(frame, ct, start, opened), ct);
 
-    private void Play(Action<BitmapSource, TimeSpan> frame, CancellationToken ct, TimeSpan start)
+    void Play(Action<BitmapSource, TimeSpan> frame, CancellationToken ct, TimeSpan start, Action<TimeSpan>? opened)
     {
         if (start < TimeSpan.Zero || !Path.IsPathFullyQualified(path)) throw new InvalidDataException();
         MFStartup(0x20070, 1);
@@ -33,12 +46,20 @@ internal sealed class SilentVideo(string path)
             {
                 Configure(reader);
                 ct.ThrowIfCancellationRequested();
-                if (start > TimeSpan.Zero)
+                var duration = MediaDuration(reader);
+                if (duration is { } length)
                 {
-                    var position = new TimeValue { Type = (ushort)VarEnum.VT_I8, Ticks = start.Ticks };
+                    if (start > length) start = length;
+                    opened?.Invoke(length);
+                    ct.ThrowIfCancellationRequested();
+                }
+                var ticks = SeekTicks(start, duration);
+                if (ticks > 0)
+                {
+                    var position = new TimeValue { Type = (ushort)VarEnum.VT_I8, Ticks = ticks };
                     reader.SetCurrentPosition(Guid.Empty, position);
                 }
-                Present(reader, frame, ct, start);
+                Present(reader, frame, ct, start, duration);
             }
             finally { Marshal.ReleaseComObject(reader); }
         }
@@ -90,7 +111,7 @@ internal sealed class SilentVideo(string path)
     }
 
     private static void Present(IMFSourceReader reader, Action<BitmapSource, TimeSpan> frame,
-        CancellationToken ct, TimeSpan start)
+        CancellationToken ct, TimeSpan start, TimeSpan? duration)
     {
         var converter = Converter(reader);
         var clock = new Stopwatch();
@@ -117,8 +138,9 @@ internal sealed class SilentVideo(string path)
                     {
                         if (sample == null || time > start.Ticks)
                         {
+                            var still = converter.Picture(before);
                             clock.Start();
-                            frame(converter.Picture(before), start);
+                            frame(still, start);
                             ct.ThrowIfCancellationRequested();
                         }
                         Marshal.ReleaseComObject(before);
@@ -152,11 +174,7 @@ internal sealed class SilentVideo(string path)
         }
         if (!clock.IsRunning) throw new InvalidDataException();
         // MP4 can hold the last frame until well after its presentation time.
-        int result = reader.GetPresentationAttribute(MediaSource, Duration, out var duration);
-        if (result == MissingAttribute) return;
-        Marshal.ThrowExceptionForHR(result);
-        if (duration.Type != (ushort)VarEnum.VT_UI8 || duration.Ticks < 0) throw new InvalidDataException();
-        WaitUntil(TimeSpan.FromTicks(duration.Ticks));
+        if (duration.HasValue) WaitUntil(duration.Value);
     }
 
     [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]

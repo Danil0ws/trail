@@ -374,7 +374,7 @@ sealed partial class Shell
                 if (picture.Parent is Panel old) old.Children.Remove(picture);
                 var seek = new Slider { Minimum = 0, VerticalAlignment = V.Center };
                 if (player?.NaturalDuration.HasTimeSpan == true) seek.Maximum = player.NaturalDuration.TimeSpan.TotalMilliseconds;
-                else if (CaptureDuration(item) is TimeSpan length)
+                else if ((silent?.Duration ?? CaptureDuration(item)) is TimeSpan length)
                     seek.Maximum = length.TotalMilliseconds;
                 seek.Value = PlaybackPosition.TotalMilliseconds;
                 playbackSlider = seek;
@@ -486,6 +486,7 @@ sealed partial class Shell
                     DrawGallery();
                     if (failure != null) _ = OfferVideoAsync(failure, file, ct);
                 });
+                silent.DurationKnown += DrawGallery;
                 silent.Seek(position, paused);
                 DrawGallery();
                 return;

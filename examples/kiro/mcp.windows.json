@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "trail": {
+      "args": [
+        "mcp"
+      ],
+      "autoApprove": [],
+      "command": "C:\\Users\\YOUR_USER\\AppData\\Local\\Programs\\Trail\\trail.exe",
+      "disabled": false
+    }
+  }
+}

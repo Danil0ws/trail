@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "trail": {
+      "args": [
+        "mcp"
+      ],
+      "autoApprove": [],
+      "command": "trail",
+      "disabled": false
+    }
+  }
+}

@@ -1,0 +1,50 @@
+name: fork-overlay-check
+
+# Validates only the files this fork adds (Kiro examples and connect
+# scripts). It intentionally does not build upstream Trail code.
+on:
+  push:
+    paths:
+      - "FORK.md"
+      - "docs/kiro.md"
+      - "docs/platforms-intel-windows.md"
+      - "docs/maestro-backend.md"
+      - "examples/kiro/**"
+      - "scripts/kiro-connect.sh"
+      - "scripts/kiro-connect.ps1"
+      - ".github/workflows/fork-overlay-check.yml"
+  pull_request:
+    paths:
+      - "FORK.md"
+      - "docs/kiro.md"
+      - "docs/platforms-intel-windows.md"
+      - "docs/maestro-backend.md"
+      - "examples/kiro/**"
+      - "scripts/kiro-connect.sh"
+      - "scripts/kiro-connect.ps1"
+      - ".github/workflows/fork-overlay-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Kiro example JSON
+        run: |
+          python3 -m json.tool examples/kiro/mcp.json > /dev/null
+          python3 -m json.tool examples/kiro/mcp.windows.json > /dev/null
+      - name: Shell syntax check
+        run: sh -n scripts/kiro-connect.sh
+      - name: Connect script creates valid config and refuses overwrite
+        run: |
+          work="$(mktemp -d)"
+          cd "$work"
+          sh "$GITHUB_WORKSPACE/scripts/kiro-connect.sh"
+          python3 -m json.tool .kiro/settings/mcp.json > /dev/null
+          if sh "$GITHUB_WORKSPACE/scripts/kiro-connect.sh"; then
+            echo "second run should have refused to overwrite" >&2
+            exit 1
+          fi

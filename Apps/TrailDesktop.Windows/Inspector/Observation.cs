@@ -63,7 +63,7 @@ sealed partial class Shell
             var scope = applicationId == "" ? "device" : "application";
             var open = new
             {
-                version = new { major = 0, minor = 6 }, type = "logs.follow", requestId = Guid.NewGuid().ToString(),
+                version = new { major = TrailClient.ProtocolMajor, minor = TrailClient.ProtocolMinor }, type = "logs.follow", requestId = Guid.NewGuid().ToString(),
                 deviceId, clientKind = "desktop", clientInstanceId = target.Api.InstanceId, scope,
                 applicationId = applicationId == "" ? null : applicationId
             };

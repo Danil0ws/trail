@@ -56,7 +56,9 @@ static class Wire
 
 sealed partial class TrailClient : IDisposable
 {
-    const string Version = "0.6";
+    // The protocol this app speaks. On one computer, app and daemon speak only the same version.
+    internal const int ProtocolMajor = 0, ProtocolMinor = 7;
+    static readonly string Version = $"{ProtocolMajor}.{ProtocolMinor}";
     readonly HttpClient http;
     readonly string token;
     public string InstanceId { get; } = Guid.NewGuid().ToString("D");
@@ -97,7 +99,7 @@ sealed partial class TrailClient : IDisposable
         var runtime = Path.Combine(home, "runtime");
         var entry = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllBytesAsync(Path.Combine(runtime, "registry-v1.json"), ct));
         var protocol = entry.Field("protocolVersion");
-        if (protocol.Field("major").GetInt32() != 0 || protocol.Field("minor").GetInt32() != 6)
+        if (protocol.Field("major").GetInt32() != ProtocolMajor || protocol.Field("minor").GetInt32() != ProtocolMinor)
             throw new TrailException("protocol_mismatch");
         var host = entry.Str("canonicalHost");
         var relative = entry.Str("tokenRelativePath");

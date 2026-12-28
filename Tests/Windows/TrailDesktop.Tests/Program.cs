@@ -13,6 +13,12 @@ static void Expect<T>(T expected, T actual, string behavior)
         throw new InvalidOperationException($"{behavior}: expected {expected}, got {actual}.");
 }
 
+static void TheAppSpeaksTheProtocolOfTheContract()
+{
+    var contract = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "openapi.yaml")).First(line => line.StartsWith("  version: "));
+    Expect($"  version: {TrailClient.ProtocolMajor}.{TrailClient.ProtocolMinor}.0", contract, "Protocol version");
+}
+
 static void CaptureDatesUseTheFoundationEpochOrAnAbsoluteTimestamp()
 {
     var epoch = new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -393,6 +399,7 @@ static void WheelTicksMoveFivePercentInEitherDirection()
 WheelTicksMoveFivePercentInEitherDirection();
 await StreamControlsWaitForTheirOwnReplyAndKeepGestureBoundaries();
 
+TheAppSpeaksTheProtocolOfTheContract();
 CaptureDatesUseTheFoundationEpochOrAnAbsoluteTimestamp();
 StoppingAScenarioDoesNotMarkTheInterruptedStepAsFailed();
 ThePillTracksSelectionIndependentlyOfTheObservedApp();

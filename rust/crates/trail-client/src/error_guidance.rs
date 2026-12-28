@@ -41,6 +41,8 @@ pub struct Surface {
     pub read_capture: &'static str,
     /// The surface's way to download an Android device's art.
     pub repair_frame: &'static str,
+    /// How an export leaves the device's frame out.
+    pub without_frame: &'static str,
 }
 
 impl Surface {
@@ -65,6 +67,7 @@ impl Surface {
         release_device: "release_device (toolset device, with confirm: true)",
         read_capture: "get_capture",
         repair_frame: "repair_device_frame (apply: true; toolset device, which set_toolsets turns on)",
+        without_frame: "framed: false",
     };
     pub const CLI: Self = Self {
         list_devices: "trail devices list",
@@ -79,7 +82,7 @@ impl Surface {
         call: "this command",
         confirmation: "--confirm",
         connect_device: "trail devices connect <ip:port>",
-        use_over_wifi: "trail devices wifi",
+        use_over_wifi: "trail devices wifi <device>",
         set_screen_reader: "trail screen-reader",
         search_places: "trail location search",
         release_device_control: "trail devices control release --confirm",
@@ -87,6 +90,7 @@ impl Surface {
         release_device: "trail devices release --confirm",
         read_capture: "trail capture show",
         repair_frame: "trail devices frame repair --apply",
+        without_frame: "--no-framed",
     };
 }
 
@@ -110,8 +114,8 @@ impl TrailClientErrorGuidance {
             recovery_reference,
             call,
             confirmation,
-            connect_device: _,
-            use_over_wifi: _,
+            connect_device,
+            use_over_wifi,
             set_screen_reader,
             search_places,
             release_device_control,
@@ -119,6 +123,7 @@ impl TrailClientErrorGuidance {
             release_device: _,
             read_capture,
             repair_frame,
+            without_frame,
         } = *surface;
         // A batch refused before it ran: the message names the step, the tool and the argument, and is
         // written by the step decoder (never a value the caller sent).
@@ -306,6 +311,11 @@ impl TrailClientErrorGuidance {
                 "The device was just unlocked and Trail is still preparing it. \
                  Retry {call} in a few seconds."
             )),
+            "device_disconnected" => Some(format!(
+                "The device is no longer connected. Plug it back in, or reconnect it over Wi-Fi if it was set up \
+                 for that ({use_over_wifi}, once, with the cable in). An Android device that is already paired, with \
+                 Wireless debugging on, reconnects without a cable: {connect_device}. Then retry {call}."
+            )),
             "physical_unsupported" => {
                 // Permanent for the device.
                 let capability = detail("capability");
@@ -343,6 +353,10 @@ impl TrailClientErrorGuidance {
             "model_unavailable" => Some(format!(
                 "This computer does not have the 3D model of this foldable. For an Android one, {repair_frame} downloads \
                  its art and writes the emulator's configuration: ask the user first, then repeat {call}."
+            )),
+            "frame_missing" => Some(format!(
+                "The device's frame is not available for this Capture. Repeat {call} with {without_frame} to export \
+                 the screen alone; background, aspect and touches need the frame."
             )),
             "ios_simulator_only" => Some(format!(
                 "Only iOS Simulators have this, and they run on a Mac. {capabilities} lists what a device supports. \

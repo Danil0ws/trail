@@ -1,0 +1,316 @@
+namespace TrailDesktop;
+
+sealed partial class Shell
+{
+    internal static string OpenOperation(string presence) => presence == "not-running" ? "launch" : "activate";
+
+    readonly Grid mirrorHost = new();
+
+    void Mirror()
+    {
+        if (mirrorHost.Parent is Panel previousHost) previousHost.Children.Remove(mirrorHost);
+        if (surface.Parent is Border oldSurface) oldSurface.Child = null;
+        if (mirrorHost.Parent is Window hostWindow) hostWindow.Content = null;
+        center.Children.Clear();
+        mirrorHost.Children.Clear();
+        if (device == null)
+        {
+            var title = connectionIssue ?? T(connecting ? "connection.wait" : devices.Count > 0 ? "select.prompt" : "empty");
+            var panel = Stack(Icon("devices", 48, Muted), Txt(title, 18, true).MarginOf(0, 16, 0, 10));
+            if (connectionIssue != null && !connecting)
+                panel.Children.Add(ActionButton("retry", Connect, true).Place(H.Center));
+
+            if (!connecting && client != null)
+                panel.Children.Add(ActionButton("sidebar.add_device", () => SettingsPage(1), true).Place(H.Center).MarginOf(0, 14));
+            center.Children.Add(panel.Place(H.Center));
+            return;
+        }
+
+        var target = device;
+        var actions = Line();
+        if (target.Eligible)
+        {
+            actions.Children.Add(Tool(detached == null ? "detach-window" : "attach-window",
+                T(detached == null ? "window.detach" : "window.attach"), Detach));
+        }
+        actions.Children.Add(Tool("sidebar-right", T("open.tools"), ToggleInspector));
+        var more = Tool("more", T("more"), () => { });
+        more.Click += (_, _) =>
+        {
+            var menu = DeviceMenu(target);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Option(T("command.open_scenario"), "scenario", OpenScenario));
+            menu.Items.Add(Option(T("command.welcome"), "help", Welcome));
+            Drop(more, menu);
+        };
+        actions.Children.Add(more);
+        var head = Stack(Pair(Txt(target.Name, 20, true), actions).MarginOf(22, 6, 10, 6), Rule());
+        if (!target.Eligible)
+        {
+            var message = target.State switch
+            {
+                "off" => "device.off",
+                "starting" or "opening" or "stopping" or "reconnecting" => "connection.wait",
+                "inUseByOtherTrail" => "device.busy",
+                "connected" => "device.connected",
+                _ => "offline"
+            };
+            var state = Stack(Icon(target.Glyph, 56, Muted), Txt(T(message), 18, true).Place(H.Center).MarginOf(0, 14, 0, 14));
+            if (target.State == "off" && !target.Physical)
+                state.Children.Add(ActionButton("device.start.action", () => Execute(target, "/v0/device-starts", new { deviceId = target.Id }), true).Place(H.Center));
+            if (target.State == "connected" && target.Physical)
+                state.Children.Add(ActionButton("device.use", () => Execute(target, "/v0/device-uses", new { deviceId = target.Id }), true).Place(H.Center));
+            center.Children.Add(Above(head, state.Place(H.Center)));
+            return;
+        }
+        if (detached != null)
+        {
+            detached.Content = mirrorHost;
+            center.Children.Add(Above(head, Stack(Icon("detached-window", 44, Muted),
+                ActionButton("window.attach", Detach).MarginOf(0, 14)).Place(H.Center)));
+        }
+        else center.Children.Add(Above(head, mirrorHost));
+        if (streamIssue != null)
+        {
+            mirrorHost.Children.Add(Stack(Txt(streamIssue), ActionButton("retry", () => Select(target, true), true)
+                .Place(H.Center).MarginOf(0, 12)).Place(H.Center));
+            return;
+        }
+        if (!streamReady)
+        {
+            mirrorHost.Children.Add(Stack(new ProgressBar { IsIndeterminate = true, Width = 150 }, Txt(T("video.wait")).MarginOf(0, 10)).Place(H.Center));
+            return;
+        }
+
+        var stage = new Grid { Margin = new Thickness(12, 16, 12, 16) };
+        stage.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        stage.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        stage.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        stage.VerticalAlignment = V.Center;
+        var top = ApplicationPill(target);
+        Grid.SetRow(top, 0);
+        stage.Children.Add(top);
+        var bottom = Controls(target);
+        Grid.SetRow(bottom, 2);
+        Panel.SetZIndex(bottom, 5);
+        stage.Children.Add(bottom);
+
+        var frame = Box(null, null, 18, Edge);
+        frame.Background = Brushes.Black;
+        frame.Padding = new Thickness(7);
+        Grid.SetRow(frame, 1);
+        frame.Child = surface;
+        frame.Margin = new Thickness(6, 16, 6, 16);
+        frame.HorizontalAlignment = H.Center;
+        frame.VerticalAlignment = V.Center;
+        stage.Children.Add(frame);
+        mirrorHost.Children.Add(stage);
+        FitDisplay(frame);
+    }
+
+    void FitVisibleDisplay()
+    {
+        if (surface.Parent is Border frame) FitDisplay(frame);
+    }
+
+    void FitDisplay(Border frame)
+    {
+        if (display.Source is not BitmapSource image) return;
+        if (frame.Parent is not Grid area || frame.Child == null) return;
+        var aspect = image.PixelWidth / (double)image.PixelHeight;
+        bool swapsAxes = (ViewTurns & 1) == 1;
+        if (swapsAxes) aspect = 1 / aspect;
+        var host = (Grid)area.Parent;
+        if (host.ActualHeight <= 0 || host.ActualWidth <= 0) return;
+        double maxHeight = Math.Max(44, host.ActualHeight - 32 - 44 - 44 - 32 - 16);
+        double width = Math.Min(Math.Max(24, host.ActualWidth - 52), maxHeight * aspect);
+        double height = width / aspect;
+        surface.Size(swapsAxes ? height : width, swapsAxes ? width : height);
+    }
+
+    static Grid ControlPill(params UIElement[] controls)
+    {
+        var background = Box(null, "ControlSolidFillColorDefaultBrush", 8, Edge);
+        var row = Layers(background, Line(controls).MarginOf(4, 4, 4, 4));
+        row.Height = 44;
+        return row.Place(H.Center).MarginOf(4, 0, 4);
+    }
+
+    FrameworkElement Controls(Device target)
+    {
+        Button Press(string icon, string key, Action action)
+        {
+            var b = Tool(icon, T(key), action);
+            b.MinWidth = 36;
+            return b.Size(36, 36);
+        }
+        var capture = ControlPill(Press("screenshot", "command.screenshot", Screenshot),
+            Press(Recording ? "stop" : "record", Recording ? "command.stop_recording" : "command.record_screen", Record));
+        if (Running)
+        {
+            var run = RunBar();
+            var row = new Grid { MaxWidth = 612, HorizontalAlignment = H.Stretch };
+            row.ColumnDefinitions.Add(new());
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(capture, 1);
+            row.Children.Add(run);
+            row.Children.Add(capture);
+            return row;
+        }
+        if (target.Agent)
+        {
+            var name = target.Controller.Field("client").Str("name");
+            if (name == "") name = target.Controller.Field("client").Str("kind");
+            var take = Tool("agent", T("control.take_over"), () => Execute(target, "/v0/device-control-releases", new { deviceId = target.Id }), true);
+            var agent = Txt(T("control.agent_using %@").Replace("%@", name));
+            agent.MaxWidth = Math.Max(60, CenterWidth - 315);
+            agent.ToolTip = agent.Text;
+            return Line(ControlPill(agent.MarginOf(10, 0, 10), take), capture).Place(H.Center);
+        }
+        var keys = new List<UIElement> { Press("home", "command.home", () => Command("home")) };
+        if (target.Android) keys.Add(Press("back", "command.back", () => Command("back")));
+        keys.Add(Press("app-switcher", target.Android ? "input.recents" : "input.app_switcher", () => Command("appSwitcher")));
+        var rotate = Press("rotate-portrait", "input.rotate_right", () => Rotate(Keyboard.Modifiers.HasFlag(ModifierKeys.Alt) ? -1 : 1));
+        rotate.RenderTransformOrigin = new Point(.5, .5);
+        rotate.RenderTransform = new RotateTransform(90 * PhysicalTurns);
+        var line = new WrapPanel { HorizontalAlignment = H.Center };
+        line.Children.Add(ControlPill(keys.ToArray()));
+        line.Children.Add(ControlPill(rotate));
+        line.Children.Add(capture);
+        if (!CanUse) line.IsEnabled = false;
+        return line;
+    }
+
+    void Detach()
+    {
+        if (detached != null) { detached.Close(); return; }
+        if (!CanUse) return;
+        detached = new Window
+        {
+            Title = device!.Name, Owner = Window, Width = 470, Height = Window.ActualHeight, MinWidth = 310, MinHeight = 370,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        detached.Closed += (_, _) =>
+        {
+            if (detached == null) return;
+            detached.Content = null;
+            detached = null;
+            if (!lifetime.IsCancellationRequested) Mirror();
+        };
+        Mirror();
+        detached.Show();
+    }
+
+    FrameworkElement ApplicationPill(Device target)
+    {
+        var name = target.AppName ?? T("application.context.picker");
+        var main = Tool(target.AppId == null ? "no-app" : "app", name, PickApp, true);
+        main.Padding = new Thickness(7, 0, 7, 0);
+        main.MinHeight = main.Height = 38;
+        main.VerticalContentAlignment = V.Center;
+        main.MaxWidth = Math.Clamp((detached?.ActualWidth is > 0 ? detached.ActualWidth : CenterWidth) - 176, 120, 340);
+        var extra = Tool("chevron-down", T("app_pill.switch"), () => { });
+        if (target.AppId is { } id)
+        {
+            string presence = target.Presence switch
+            {
+                "background" or "obscured" => "application.presence.background",
+                "not-running" => "application.presence.not_running",
+                "foreground" or "visible" => "application.presence.foreground",
+                _ => "application.context.foreground_hint"
+            };
+            var description = Stack(Txt(name, 13, true), Txt(T(presence), 11, false, Muted)).MarginOf(9);
+            description.MaxWidth = Math.Max(72, main.MaxWidth - 58);
+            var image = new Image { Width = 25, Height = 25, Stretch = Stretch.Uniform };
+            if (target.AppIcon != null)
+            {
+                image.Source = target.AppIcon;
+                main.Content = Line(image, description);
+            }
+            else main.Content = Line(Icon("app"), description);
+            main.ToolTip = id;
+            extra.Click += (_, _) =>
+            {
+                if (!CanUse || target != device) return;
+                void Open()
+                {
+                    if (!CanUse || target != device || target.AppId != id) return;
+                    Execute(target, "/v0/application-operations",
+                        new { deviceId = target.Id, applicationId = id, operation = OpenOperation(target.Presence) });
+                }
+                var menu = MenuOf(Option(T("app_pill.switch"), "apps", PickApp),
+                    Option(T("app_pill.open"), "play", Open));
+                if (target.Presence != "not-running")
+                {
+                    foreach (var operation in new[] { "relaunch", "terminate" })
+                    {
+                        string prefix = "app_pill." + operation;
+                        menu.Items.Add(Option(T(prefix), operation == "relaunch" ? "restart" : "stop", () =>
+                        {
+                            if (!CanUse || target != device || selection == null) return;
+                            var token = selection.Token;
+                            var confirm = ActionButton(prefix + ".confirm", () =>
+                            {
+                                Dismiss();
+                                if (!token.IsCancellationRequested && CanUse && target.AppId == id)
+                                    Execute(target, "/v0/application-operations", new
+                                    {
+                                        deviceId = target.Id, applicationId = id,
+                                        operation = operation == "relaunch" ? "launch" : "terminate",
+                                        relaunch = operation == "relaunch"
+                                    });
+                            }, true);
+                            Dialog(T(prefix + ".title %@").Replace("%@", name), Txt(T(prefix + ".message")), confirm);
+                        }));
+                    }
+                }
+                Drop(extra, menu);
+            };
+        }
+        else extra.Click += (_, _) => PickApp();
+        var bar = ControlPill(main, extra);
+        bar.IsEnabled = CanUse;
+        return bar;
+    }
+
+    async void PickApp()
+    {
+        if (!CanUse || device == null) return;
+        var d = device;
+        var ct = selection!.Token;
+        try
+        {
+            var list = await d.Api.PostAsync("/v0/applications/query", new { deviceId = d.Id }, ct);
+            if (ct.IsCancellationRequested) return;
+            var rows = Stack();
+            var field = new TextBox();
+            Name(field, T("search"));
+            void Filter()
+            {
+                rows.Children.Clear();
+                foreach (var app in list.Items("applications").Where(a =>
+                    a.Str("name").Contains(field.Text, StringComparison.CurrentCultureIgnoreCase) ||
+                    a.Str("applicationId").Contains(field.Text, StringComparison.OrdinalIgnoreCase)))
+                {
+                    string id = app.Str("applicationId"), title = app.Str("name");
+                    var choose = Btn(Stack(Txt(title), Txt(id, 12, false, Muted)), () =>
+                    {
+                        Dismiss();
+                        if (ct.IsCancellationRequested || !CanUse || device != d) return;
+                        d.Titles[id] = title;
+                        Execute(d, "/v0/application-operations", new { deviceId = d.Id, applicationId = id, operation = "select" });
+                    });
+                    choose.HorizontalContentAlignment = H.Left;
+                    rows.Children.Add(choose);
+                }
+                if (rows.Children.Count == 0) rows.Children.Add(Txt(T("empty.apps")));
+            }
+            field.TextChanged += (_, _) => Filter();
+            Filter();
+            Dialog(T("application.context.picker"), Above(field, Scroll(rows).Size(374, 330)));
+            field.Focus();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Notify(ErrorText(ex)); }
+    }
+}

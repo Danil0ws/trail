@@ -36,8 +36,8 @@ class PackageTests(unittest.TestCase):
     def test_names_have_the_system_and_the_machine(self):
         self.assertEqual(package_cli.package_name("win32", "AMD64"), "trail-windows-x86_64")
         self.assertEqual(package_cli.package_name("linux", "aarch64"), "trail-linux-arm64")
-        with self.assertRaises(ValueError):
-            package_cli.package_name("darwin", "arm64")
+        self.assertEqual(package_cli.package_name("darwin", "x86_64"), "trail-macos-x86_64")
+        self.assertEqual(package_cli.package_name("darwin", "arm64"), "trail-macos-arm64")
 
     def test_both_archives_hold_one_folder_with_everything(self):
         common = set(package_cli.LICENSES.values()) | {

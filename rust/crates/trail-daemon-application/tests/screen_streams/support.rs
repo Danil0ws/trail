@@ -1,19 +1,24 @@
 //! A daemon application over a fake device whose screen can be streamed and touched.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
 use trail_base::testing::FakeRuntimeClock;
-use trail_base::{DeviceId, DeviceNamespace, TrailError, TrailErrorCode, TrailResult};
-use trail_daemon_application::{DaemonApplication, DaemonApplicationConfiguration};
+use trail_base::{DeviceId, DeviceNamespace, EventStream, TrailError, TrailErrorCode, TrailResult};
+use trail_daemon_application::{
+    DaemonApplication, DaemonApplicationConfiguration, UnavailableWatchStreamRelay, WATCH_RELAY_CLIENT_PREFIX,
+    WatchOpenError, WatchStreamRelay,
+};
 use trail_daemon_runtime::{DaemonRuntimeService, DaemonRuntimeServiceConfiguration};
 use trail_daemon_services::ScreenStreamController;
 use trail_device::{
-    DeviceDescriptor, DeviceDescriptorInit, DeviceObservedState, DeviceTransport, PhysicalDeviceConnection,
+    DeviceDescriptor, DeviceDescriptorInit, DeviceHolder, DeviceObservedState, DeviceOwnership,
+    DeviceOwnershipRegistry, DeviceReleasePhase, DeviceTransport, PhysicalDeviceConnection, ReleaseRequestHandler,
+    UnsharedDeviceOwnershipRegistry,
 };
 use trail_runtime::{
     InteractivePointerContact, InteractivePointerEvent, InteractivePointerPhase, NormalizedPoint, PlatformActionResult,
@@ -22,8 +27,8 @@ use trail_runtime::{
 };
 use trail_session::testing::{FakeIdGenerator, FakeInputFixture, FakeOutputFixture, FakeSessionAdapter};
 use trail_stream::{
-    EncodedScreenChunk, PlatformScreenStreamSubscription, ScreenStreamChunkKind, ScreenStreamCodec, ScreenStreamEvent,
-    ScreenStreamFormat, ScreenStreamTerminal,
+    EncodedScreenChunk, PlatformScreenStreamSubscription, ScreenStream, ScreenStreamChunkKind, ScreenStreamCodec,
+    ScreenStreamEvent, ScreenStreamFormat, ScreenStreamTerminal,
 };
 
 /// Delivers its events, then waits until it is cancelled.
@@ -74,6 +79,69 @@ impl PlatformScreenStreamSubscription for Subscription {
     }
 }
 
+/// The other Trail while a device changes hands: named as its holder until `lets_go`, and without
+/// the device whenever a watch is relayed to it.
+#[derive(Default)]
+pub struct OtherTrail {
+    unshared: UnsharedDeviceOwnershipRegistry,
+    let_go: AtomicBool,
+    relays: AtomicUsize,
+}
+
+impl OtherTrail {
+    pub fn lets_go(&self) {
+        self.let_go.store(true, Ordering::SeqCst);
+    }
+
+    pub fn relays(&self) -> usize {
+        self.relays.load(Ordering::SeqCst)
+    }
+}
+
+fn other() -> DeviceHolder {
+    DeviceHolder {
+        process_id: 4242,
+        data_home: "/homes/other".to_owned(),
+        executable: None,
+        build_identity: None,
+        since_milliseconds: 0,
+    }
+}
+
+#[async_trait]
+impl DeviceOwnershipRegistry for OtherTrail {
+    fn acquire(&self, device_id: &DeviceId) -> TrailResult<Box<dyn DeviceOwnership>> {
+        self.unshared.acquire(device_id)
+    }
+
+    fn owned_devices(&self) -> EventStream<BTreeSet<DeviceId>> {
+        self.unshared.owned_devices()
+    }
+
+    fn foreign_holder(&self, _: &DeviceId) -> Option<DeviceHolder> {
+        (!self.let_go.load(Ordering::SeqCst)).then(other)
+    }
+
+    async fn request_release(&self, _: &DeviceId, _: u64) -> TrailResult<Option<DeviceHolder>> {
+        Ok(None)
+    }
+
+    fn watch_release_requests(&self, _: ReleaseRequestHandler) {}
+
+    fn report_release_phase(&self, _: &DeviceId, _: DeviceReleasePhase) {}
+
+    fn stop_watching(&self) {}
+}
+
+#[async_trait]
+impl WatchStreamRelay for OtherTrail {
+    async fn open(&self, _: &DeviceHolder, _: &DeviceId) -> Result<ScreenStream, WatchOpenError> {
+        self.relays.fetch_add(1, Ordering::SeqCst);
+        let moved = TrailError::new(TrailErrorCode::DeviceInUse, "The other Trail does not have the device.");
+        Err(moved.detail("reason", "holder_moved").retryable(true).into())
+    }
+}
+
 fn geometry() -> ScreenGeometry {
     let points = ScreenRect::new(0.0, 0.0, 100.0, 200.0).unwrap();
     ScreenGeometry::new(points, Some(ScreenPixelSize::new(200, 400).unwrap()), 2.0, None, None, None).unwrap()
@@ -101,7 +169,7 @@ fn png_header() -> Vec<u8> {
     bytes
 }
 
-/// How long the daemon waits before it opens a physical iPhone's screen again.
+/// How long the daemon waits before it opens a physical iPhone's screen, or looks for a holder, again.
 const PAUSE_NANOSECONDS: u64 = 250_000_000;
 
 pub struct Fixture {
@@ -122,6 +190,20 @@ impl Fixture {
     }
 
     pub fn on(namespace: DeviceNamespace, subscription: Arc<Subscription>) -> Self {
+        let ownership = Arc::new(UnsharedDeviceOwnershipRegistry::new());
+        Self::sharing(namespace, subscription, ownership, Arc::new(UnavailableWatchStreamRelay))
+    }
+
+    pub fn beside(other: &Arc<OtherTrail>) -> Self {
+        Self::sharing(DeviceNamespace::IosSimulator, Subscription::delivering([]), other.clone(), other.clone())
+    }
+
+    fn sharing(
+        namespace: DeviceNamespace,
+        subscription: Arc<Subscription>,
+        ownership: Arc<dyn DeviceOwnershipRegistry>,
+        relay: Arc<dyn WatchStreamRelay>,
+    ) -> Self {
         let device_id = DeviceId::new(namespace, "stream").unwrap();
         let mut device =
             DeviceDescriptorInit::new(device_id.clone(), "Stream Device", "Test OS", DeviceObservedState::Started, 1);
@@ -156,6 +238,7 @@ impl Fixture {
         ));
         let mut configuration = DaemonRuntimeServiceConfiguration::new("daemon-streams", vec![adapter.clone()]);
         configuration.id_generator = Arc::new(FakeIdGenerator::new());
+        configuration.ownership = ownership;
         let directory = tempfile::tempdir().unwrap();
         let mut configuration = DaemonApplicationConfiguration::new(
             DaemonRuntimeService::new(configuration).unwrap(),
@@ -164,12 +247,20 @@ impl Fixture {
         );
         let clock = Arc::new(FakeRuntimeClock::new(0));
         configuration.stream_clock = clock.clone();
+        configuration.watch_stream_relay = relay;
         let application = DaemonApplication::new(configuration);
         Self { device_id, adapter, application, clock, subscription, touches, _directory: directory }
     }
 
     pub async fn open(&self, connection_id: &str, watch: bool) -> TrailResult<Arc<ScreenStreamController>> {
         self.application.open_screen_stream(connection_id, &self.device_id, &owner(), watch).await
+    }
+
+    /// Opens a watch that another Trail relays for a viewer of its own.
+    pub async fn open_relayed(&self, connection_id: &str) -> TrailResult<Arc<ScreenStreamController>> {
+        let mut owner = owner();
+        owner.client_instance_id = format!("{WATCH_RELAY_CLIENT_PREFIX}test");
+        self.application.open_screen_stream(connection_id, &self.device_id, &owner, true).await
     }
 
     /// Lets the daemon wait out its next pause between two attempts.

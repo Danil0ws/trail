@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use trail_api as api;
 use trail_api::ProtocolVersion;
 use trail_base::{DeviceId, TrailError, TrailErrorCode, TrailResult};
-use trail_daemon_application::{WatchOpenError, WatchStreamRelay};
+use trail_daemon_application::{WATCH_RELAY_CLIENT_PREFIX, WatchOpenError, WatchStreamRelay};
 use trail_device::DeviceHolder;
 use trail_host::{
     DaemonProcessIdentityReading, DaemonSecureFile, SystemDaemonProcessIdentityReader, current_process_id,
@@ -225,7 +225,7 @@ async fn open_handshake(
         request_id: Uuid::new_v4().to_string(),
         device_id: device_id.as_str().to_owned(),
         client_kind: api::ClientKind::Desktop,
-        client_instance_id: format!("watch-relay-{}", Uuid::new_v4()),
+        client_instance_id: format!("{WATCH_RELAY_CLIENT_PREFIX}{}", Uuid::new_v4()),
         watch: Some(true),
     };
     let text = wire_json(&open).map_err(|error| unreachable(error.into()))?;

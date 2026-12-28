@@ -63,7 +63,7 @@ use trail_tools::{
 };
 use trail_wire::DaemonHealthSnapshot;
 
-pub use screen_streams::{UnavailableWatchStreamRelay, WatchOpenError, WatchStreamRelay};
+pub use screen_streams::{UnavailableWatchStreamRelay, WATCH_RELAY_CLIENT_PREFIX, WatchOpenError, WatchStreamRelay};
 pub use shutdown::DaemonShutdownResult;
 pub use signals::OBSERVER_CLIENT_INSTANCE_ID;
 

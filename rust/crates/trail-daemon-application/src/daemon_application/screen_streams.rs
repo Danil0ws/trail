@@ -7,7 +7,9 @@ use trail_base::this_host;
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
-use trail_base::{DeviceId, DeviceNamespace, EventStream, TrailError, TrailErrorCode, TrailResult, monotonic_deadline};
+use trail_base::{
+    DeviceId, DeviceNamespace, EventStream, SharedClock, TrailError, TrailErrorCode, TrailResult, monotonic_deadline,
+};
 use trail_daemon_runtime::DaemonRuntimeService;
 use trail_daemon_services::{FollowingWatchStream, OpenedSession, ScreenStreamController, SessionHoldReleaseReason};
 use trail_device::DeviceHolder;
@@ -24,6 +26,15 @@ static LOG: Logger = Logger::new(Area::Daemon, "screen-stream");
 /// screen capture starts, and how often it is tried meanwhile.
 const USB_RECONFIGURATION_LIMIT: Duration = Duration::from_secs(8);
 const USB_RECONFIGURATION_RETRY: Duration = Duration::from_millis(250);
+
+/// How the client instance ID of a watch that another Trail relays begins.
+pub const WATCH_RELAY_CLIENT_PREFIX: &str = "watch-relay-";
+
+/// Why a relayed watch was refused: this Trail does not have the device either.
+const HOLDER_MOVED: &str = "holder_moved";
+/// How long a watch waits for the holder to change before it asks again. While a device changes
+/// hands its lock is let go without a signal.
+const HANDOVER_RETRY: Duration = Duration::from_millis(250);
 
 /// Why the screen of a device could not be watched.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +106,7 @@ impl DaemonApplication {
             tokio::select! {
                 biased;
                 () = place.terminated() => return Err(cancelled("open screen stream")),
-                stream = self.watch_screen_stream(device_id) => {
+                stream = self.watch_screen_stream(device_id, owner) => {
                     ScreenStreamController::watching(connection_id, stream?, on_close)
                 }
             }
@@ -122,9 +133,15 @@ impl DaemonApplication {
     /// ([`FollowingWatchStream`]): when another Trail on this computer holds it, relays a
     /// watch-only stream from that daemon (so Trail Desktop and Trail Mobile both work through
     /// their own daemon); otherwise watches this daemon's own Session passively.
-    async fn watch_screen_stream(&self, device_id: &DeviceId) -> TrailResult<ScreenStream> {
+    async fn watch_screen_stream(
+        &self,
+        device_id: &DeviceId,
+        owner: &SessionOwnerRequest,
+    ) -> TrailResult<ScreenStream> {
         let stretches = WatchStretches {
             device_id: device_id.clone(),
+            relayed: owner.client_instance_id.starts_with(WATCH_RELAY_CLIENT_PREFIX),
+            clock: self.stream_clock.clone(),
             runtime: self.runtime.clone(),
             relay: self.watch_stream_relay.clone(),
         };
@@ -213,6 +230,9 @@ fn is_usb_reconfiguration(error: &TrailError, device_id: &DeviceId) -> bool {
 #[derive(Clone)]
 struct WatchStretches {
     device_id: DeviceId,
+    /// Another Trail asked, for a viewer of its own.
+    relayed: bool,
+    clock: SharedClock,
     runtime: Arc<DaemonRuntimeService>,
     relay: Arc<dyn WatchStreamRelay>,
 }
@@ -222,11 +242,19 @@ impl WatchStretches {
     /// daemon's own Session. While it waits for a Session of its own, another Trail taking the
     /// device switches it to the relay. A holder that published no data folder cannot be relayed
     /// and fails at once.
+    ///
+    /// While a device changes hands, the Trail letting it go and the one taking it each name the
+    /// other as the holder. A relayed watch is therefore never relayed again: it fails, and the
+    /// Trail that asked looks for the holder once more.
     async fn open(&self) -> Result<ScreenStream, WatchOpenError> {
         loop {
             // Subscribed before the check, so a holder arriving in between is still seen.
-            let holder_changes = self.runtime.holder_changes();
+            let mut holder_changes = self.runtime.holder_changes();
             if let Some(holder) = self.runtime.foreign_holder(&self.device_id) {
+                if self.relayed {
+                    let error = holder.in_use_error(&self.device_id, None);
+                    return Err(error.detail("reason", HOLDER_MOVED).retryable(true).into());
+                }
                 if holder.data_home.is_empty() {
                     return Err(TrailError::new(
                         TrailErrorCode::DeviceInUse,
@@ -235,7 +263,17 @@ impl WatchStretches {
                     .detail("reason", "holder_not_watchable")
                     .into());
                 }
-                return self.relay.open(&holder, &self.device_id).await;
+                match self.relay.open(&holder, &self.device_id).await {
+                    Err(WatchOpenError::Trail(error)) if error.detail_value("reason") == Some(HOLDER_MOVED) => {}
+                    opened => return opened,
+                }
+                // The first signal only says how things were on subscribing.
+                holder_changes.next().await;
+                tokio::select! {
+                    _ = holder_changes.next() => {}
+                    () = self.clock.sleep_for(HANDOVER_RETRY) => {}
+                }
+                continue;
             }
             if let Some(own) = self.watch_own_session(holder_changes).await? {
                 return Ok(own);

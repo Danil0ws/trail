@@ -12,7 +12,7 @@ use trail_runtime::{HardwareButton, HardwareButtonPhase, SessionClaimKind, Sessi
 use trail_session::testing::{FakeSessionStage, FakeStageFault};
 use trail_stream::ScreenStreamEvent;
 
-use support::{Fixture, Subscription, chunk, frame, stale};
+use support::{Fixture, OtherTrail, Subscription, chunk, frame, stale};
 
 fn claims(fixture: &Fixture) -> Vec<SessionClaimKind> {
     fixture.session().claims.iter().map(|claim| claim.kind).collect()
@@ -71,6 +71,40 @@ async fn a_watch_shows_the_holders_session_without_a_lease_and_refuses_input() {
     watcher.close(SessionHoldReleaseReason::ClientRequest).await;
     let after = fixture.session();
     assert_eq!((after.state, after.refcount), (SessionLifecycleState::Ready, 1));
+    holder.close(SessionHoldReleaseReason::Disconnected).await;
+    fixture.application.begin_shutdown().await;
+}
+
+#[tokio::test]
+async fn a_watch_another_trail_relays_is_never_relayed_again() {
+    let other = Arc::new(OtherTrail::default());
+    let fixture = Fixture::beside(&other);
+    let refused = fixture.open_relayed("relayed").await.unwrap_err();
+    assert_eq!((refused.code, refused.retryable), (TrailErrorCode::DeviceInUse, true));
+    assert_eq!(refused.detail_value("reason"), Some("holder_moved"));
+    assert_eq!(other.relays(), 0);
+    fixture.application.begin_shutdown().await;
+}
+
+#[tokio::test]
+async fn a_watch_looks_for_the_holder_again_while_the_device_changes_hands() {
+    let other = Arc::new(OtherTrail::default());
+    let fixture = Arc::new(Fixture::beside(&other));
+    let watching = tokio::spawn({
+        let fixture = fixture.clone();
+        async move { fixture.open("watcher", true).await }
+    });
+    fixture.wait_out_a_pause().await;
+    fixture.clock.wait_for_pending_sleeps(1).await;
+    assert_eq!(other.relays(), 2);
+
+    other.lets_go();
+    fixture.wait_out_a_pause().await;
+    let holder = fixture.open("holder", false).await.unwrap();
+    let watcher = watching.await.unwrap().unwrap();
+    assert_eq!(watcher.identity, holder.identity);
+    assert_eq!(other.relays(), 2);
+    watcher.close(SessionHoldReleaseReason::ClientRequest).await;
     holder.close(SessionHoldReleaseReason::Disconnected).await;
     fixture.application.begin_shutdown().await;
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packages the command line for Windows (.zip) or Linux (.tar.gz): package-cli.py [--output DIR] [--skip-build]
+"""Packages the command line for Windows (.zip), Linux or macOS (.tar.gz): package-cli.py [--output DIR] [--skip-build]
 
 Run it on the system the package is for. The archive holds one folder:
 
@@ -39,10 +39,10 @@ LICENSES = {
 
 
 def package_name(system, machine):
-    systems = {"win32": "windows", "linux": "linux"}
+    systems = {"win32": "windows", "linux": "linux", "darwin": "macos"}
     machines = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}
     if system not in systems:
-        raise ValueError("packages are made on Windows and Linux; the Mac app has its own")
+        raise ValueError("packages are made on Windows, Linux and macOS")
     return f"trail-{systems[system]}-{machines[machine.lower()]}"
 
 
@@ -54,6 +54,9 @@ def build():
         environment["RUSTFLAGS"] = f"{flags} -C target-feature=+crt-static".strip()
     # build-rust.sh keeps line tables for the Mac's crash reports; nothing here reads them.
     environment["CARGO_PROFILE_RELEASE_STRIP"] = "symbols"
+    if sys.platform == "darwin":
+        # Headless CLI/MCP package: runs on macOS 15 Intel and newer unless overridden.
+        environment.setdefault("MACOSX_DEPLOYMENT_TARGET", "15.0")
     command = ["cargo", "build", "--locked", "--release", "-p", "trail-cli", "-p", "trail-daemon"]
     if WINDOWS:
         command.extend(["--features", "trail-cli/native-launcher"])

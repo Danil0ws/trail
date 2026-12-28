@@ -32,7 +32,7 @@ esac
 
 # From rust/, where the toolchain is pinned.
 (cd "$ROOT/rust" && cargo build "${ARGUMENTS[@]}")
-if [[ "$(uname -s)" == "Darwin" ]]; then
+if [[ "$(uname -s)" == "Darwin" && "${TRAIL_SKIP_FOLD_DRAWING:-}" != "1" ]]; then
   "$ROOT/scripts/build-fold-drawing.sh" "$CONFIGURATION" >/dev/null
 fi
 echo "$ROOT/rust/target/$CONFIGURATION"

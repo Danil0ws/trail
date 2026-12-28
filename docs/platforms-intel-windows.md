@@ -9,7 +9,7 @@ Kiro connect to.
 | macOS Apple Silicon 26.3+ | Yes | Yes | Upstream |
 | Windows x64 | No | Yes | Upstream since 0.6.0 |
 | Linux x86_64 | No | Yes | Upstream since 0.6.0 |
-| macOS Intel (e.g. 15.x) | No | Not yet | **Fork goal** |
+| macOS Intel (15.x) | No | Yes | **This fork, CI-built** |
 
 ## Windows
 
@@ -42,9 +42,12 @@ macOS 15 provide. The realistic target is the headless CLI/MCP only:
   smoke test (`trail doctor`, `trail devices list`, one MCP session from
   Kiro) on real Intel hardware before claiming support.
 
-Until that build exists and is smoke-tested, this fork does **not** claim
-Intel support — it documents the plan and keeps Kiro configuration ready
-so the same `mcp.json` works the day the binary lands.
+The fork workflow `.github/workflows/fork-platforms.yml` builds this on
+the `macos-15-intel` runner with `MACOSX_DEPLOYMENT_TARGET=15.0`, packages
+`trail-macos-x86_64.tar.gz` with a SHA-256 file, and smoke-tests
+`--version`, the MCP catalog and daemon start/stop from the unpacked
+archive. Download the workflow artifact, verify the checksum, unpack,
+and point Kiro at the unpacked `trail` binary (see [kiro.md](kiro.md)).
 
 ## What this fork will not do
 

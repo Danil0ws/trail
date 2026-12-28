@@ -27,13 +27,17 @@ below; anything not listed here is upstream work.
 - Kiro configuration, examples and connect scripts: **done** in this fork.
 - Windows x64 CLI/MCP: **already upstream**; this fork documents the Kiro
   setup on Windows and keeps it tested at the configuration level.
-- macOS Intel CLI/MCP build: **planned, not yet built or verified.** The
-  Desktop app cannot run on Intel or on macOS 15; only the headless
-  CLI/MCP is a realistic target, and it still needs a build + smoke test
-  on real Intel hardware (or an Intel CI runner) before anyone should
-  rely on it.
-- Maestro backend: **design + invocation contract documented**; the daemon
-  integration code is not implemented yet.
+- macOS Intel CLI/MCP build: **implemented in CI** (`macos-15-intel`
+  runner, deployment target macOS 15.0, packaged `trail-macos-x86_64`
+  archive with checksum + daemon/MCP smoke test in
+  `.github/workflows/fork-platforms.yml`). The Desktop app still cannot
+  run on Intel or macOS 15; only the headless CLI/MCP is targeted.
+  iOS Simulator capability on an Intel Mac depends on its Xcode and is
+  not claimed.
+- Maestro backend: **optional external wrapper implemented**
+  (`scripts/trail-maestro.py doctor|run`, argv-only, explicit env,
+  unit-tested with a fake executable). Maestro is never bundled; the
+  daemon/MCP native providers remain the default.
 
 ## Ground rules inherited from upstream
 

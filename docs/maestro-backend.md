@@ -17,7 +17,7 @@ default, and everything works with Maestro absent.
 - Deterministic replay: a flow the agent authored can be re-run in CI
   without AI, the same promise Trail Scenarios make natively.
 
-## Invocation contract (design)
+## Invocation contract
 
 Configuration is environment-only, so no config file format changes:
 
@@ -27,16 +27,17 @@ Configuration is environment-only, so no config file format changes:
 | `TRAIL_MAESTRO_BIN` | Path to the `maestro` executable | `maestro` on PATH |
 | `TRAIL_MAESTRO_TIMEOUT_SECS` | Per-flow timeout | `600` |
 
-Planned surface, mirroring existing Trail concepts:
+Implemented surface (`scripts/trail-maestro.py`, cross-platform):
 
-- `trail maestro doctor` — report Maestro version, Java version (Maestro
+- `python3 scripts/trail-maestro.py doctor` — report Maestro version, Java version (Maestro
   needs Java 17+), and visible devices; clear error when Maestro is not
   installed, with the official install pointer.
-- `trail maestro run <flow.yaml> [--device <id>] [--env KEY=VALUE ...]` —
+- `python3 scripts/trail-maestro.py run <flow.yaml> [--device <id>] [--env KEY=VALUE ...]` —
   run one flow, stream step results, exit non-zero on failure, and save
   screenshots/hierarchy artifacts next to Trail captures.
-- MCP equivalents so Kiro can request a flow run and read the result in
-  the same session as native tools.
+- Kiro can run the wrapper from its terminal in the same workspace; a
+  native MCP tool for Maestro is intentionally not added, so the daemon
+  catalog stays upstream-compatible.
 
 Subprocess rules:
 
@@ -60,7 +61,7 @@ Subprocess rules:
 
 ## Status
 
-Design only. No daemon code in this fork calls Maestro yet. Implementation
-order when it happens: `doctor` first (detection + versions), then `run`
-for Android, then iOS, then the MCP surface, each with tests that fake
-the `maestro` executable so CI needs no device.
+Implemented as an external wrapper with unit tests using a fake Maestro
+executable (`scripts/test_trail_maestro.py`, run on Linux, Windows and
+macOS Intel in CI). No device is needed for those tests; a real flow run
+still needs Maestro, Java 17+ and a device/emulator/simulator.

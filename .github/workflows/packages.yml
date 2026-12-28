@@ -24,6 +24,10 @@ on:
       - scripts/package-cli.py
       - scripts/install.sh
       - scripts/install.ps1
+      - scripts/test-install.ps1
+      - rust/crates/trail-cli/src/launcher.rs
+      - rust/crates/trail-cli/Cargo.toml
+      - rust/crates/trail-client/src/installation/**
       - scripts/ci-packaging-news.sh
 
 concurrency:
@@ -67,15 +71,28 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Package the Runner
+      - name: Package the Runner with a temporary key
+        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
         working-directory: android
         env:
-          # The build refuses to run in CI without the release key; only a rehearsal may.
-          CI: ${{ github.event_name != 'pull_request' && github.event_name != 'schedule' }}
-          TRAIL_RUNNER_KEYSTORE_BASE64: ${{ github.event_name != 'schedule' && secrets.TRAIL_RUNNER_KEYSTORE_BASE64 || '' }}
-          TRAIL_RUNNER_KEYSTORE_PASSWORD: ${{ github.event_name != 'schedule' && secrets.TRAIL_RUNNER_KEYSTORE_PASSWORD || '' }}
-          TRAIL_RUNNER_KEY_ALIAS: ${{ github.event_name != 'schedule' && secrets.TRAIL_RUNNER_KEY_ALIAS || '' }}
-          TRAIL_RUNNER_KEY_PASSWORD: ${{ github.event_name != 'schedule' && secrets.TRAIL_RUNNER_KEY_PASSWORD || '' }}
+          CI: "false"
+        run: |
+          # Gradle uses a configured key even when CI is false.
+          if [[ -n "${!TRAIL_RUNNER_KEY*}" ]]; then
+            echo "A test package must use a temporary Android signing key." >&2
+            exit 1
+          fi
+          ./gradlew :app:packageRunnerArtifact --console=plain
+      - name: Sign the Runner for distribution
+        # A reusable workflow sees the event that started its caller, release.yml.
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: android
+        env:
+          CI: "true"
+          TRAIL_RUNNER_KEYSTORE_BASE64: ${{ secrets.TRAIL_RUNNER_KEYSTORE_BASE64 }}
+          TRAIL_RUNNER_KEYSTORE_PASSWORD: ${{ secrets.TRAIL_RUNNER_KEYSTORE_PASSWORD }}
+          TRAIL_RUNNER_KEY_ALIAS: ${{ secrets.TRAIL_RUNNER_KEY_ALIAS }}
+          TRAIL_RUNNER_KEY_PASSWORD: ${{ secrets.TRAIL_RUNNER_KEY_PASSWORD }}
         run: ./gradlew :app:packageRunnerArtifact --console=plain
       - uses: actions/upload-artifact@v7
         with:
@@ -134,35 +151,42 @@ jobs:
           cp dist/* "$releases/"
           export HOME="$RUNNER_TEMP/person" TRAIL_RELEASES_URL="file://$RUNNER_TEMP/releases"
           mkdir -p "$HOME"
-          for _ in install update; do
+          export TRAIL_HOME="$RUNNER_TEMP/test-data"
+          export PATH="$HOME/.local/bin:$PATH"
+          export CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude"
+          mkdir -p "$CODEX_HOME"
+          printf '[mcp_servers.trail]\ncommand = "%s"\nargs = ["mcp"]\n' "$HOME/.local/lib/trail/trail" > "$CODEX_HOME/config.toml"
+          registered="$(sha256sum "$CODEX_HOME/config.toml")"
+          for pass in install update; do
             sh scripts/install.sh
             "$HOME/.local/bin/trail" --version | grep -F "$(cat VERSION)"
+            trail cli status --json | python3 -c '
+          import json, pathlib, sys
+          result = json.load(sys.stdin)["data"]
+          assert result["state"] == "points_here" and result["directoryOnPath"]
+          current, = (entry for entry in result["inventory"]["installations"] if entry["current"])
+          assert current["source"] == "native" and current["firstOnPath"]
+          assert current["cliRequested"] and not current["desktopRequested"]
+          assert pathlib.Path(current["launcher"]) == pathlib.Path.home() / ".local/lib/trail/trail"
+          assert pathlib.Path(current["launcher"]).resolve() == pathlib.Path(current["command"])
+          '
+            trail integrations status | grep -Fx "  mcp    registered to $HOME/.local/lib/trail/trail"
+            test "$(sha256sum "$CODEX_HOME/config.toml")" = "$registered"
+            if [[ "$pass" == install ]]; then
+              active="$(readlink "$HOME/.local/lib/trail/current")"
+            else
+              test "$(readlink "$HOME/.local/lib/trail/current")" = "$active"
+            fi
           done
           echo "$(printf '0%.0s' {1..64})  trail-linux-x86_64.tar.gz" > "$releases/trail-linux-x86_64.tar.gz.sha256"
           if sh scripts/install.sh; then echo "a damaged download was installed" >&2; exit 1; fi
           "$HOME/.local/bin/trail" --version
+          test "$(readlink "$HOME/.local/lib/trail/current")" = "$active"
       - name: Install it with the Windows script
         if: runner.os == 'Windows'
         # The PowerShell every Windows has.
         shell: powershell
-        run: |
-          $releases = "$env:RUNNER_TEMP\releases\latest\download"
-          New-Item -ItemType Directory -Force $releases | Out-Null
-          Copy-Item dist\* $releases
-          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\person"
-          $env:TRAIL_RELEASES_URL = ([Uri]"$env:RUNNER_TEMP\releases").AbsoluteUri
-          $trail = "$env:LOCALAPPDATA\Programs\Trail\trail.exe"
-          foreach ($pass in 'install', 'update') {
-            Get-Content -Raw scripts\install.ps1 | Invoke-Expression
-            if ((& $trail --version) -notmatch [regex]::Escape((Get-Content VERSION).Trim())) { throw 'wrong version' }
-          }
-          $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
-          if (@($path -eq "$env:LOCALAPPDATA\Programs\Trail").Count -ne 1) { throw 'PATH does not have Trail once' }
-          Set-Content "$releases\trail-windows-x86_64.zip.sha256" ('0' * 64)
-          $refused = $false
-          try { Get-Content -Raw scripts\install.ps1 | Invoke-Expression } catch { $refused = $true; "Refused: $_" }
-          if (-not $refused) { throw 'a damaged download was installed' }
-          & $trail --version
+        run: '& .\scripts\test-install.ps1 -Packages .\dist'
       - uses: actions/upload-artifact@v7
         with:
           name: trail-package-${{ matrix.system }}

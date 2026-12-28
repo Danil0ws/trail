@@ -27,6 +27,8 @@
 
 ## 快速开始
 
+### macOS
+
 ```sh
 brew install --cask ailtonvivaz/tap/trail
 ```
@@ -38,6 +40,43 @@ brew install --cask ailtonvivaz/tap/trail
 ```text
 在这台 Mac 上安装 Trail，并把它连接到你自己。按照 https://gettrail.dev/install.md 操作。
 ```
+
+### Linux 和 Windows
+
+[0.5.1 版](https://github.com/ailtonvivaz/trail/releases/tag/v0.5.1)仅适用于 Mac。**只有当[最新版本](https://github.com/ailtonvivaz/trail/releases/latest)包含对应系统的安装脚本和软件包时，以下命令才有效。**
+
+<details>
+<summary>安装详情</summary>
+
+以下短链接会重定向至 GitHub Releases 上的安装脚本。这些命令会以当前用户的权限运行脚本。如需先检查脚本，请从指定版本的发布页下载。如果该版本是[不可变版本](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)，请运行 `gh release verify-asset vX.Y.Z install.sh -R ailtonvivaz/trail` 验证本地副本（在 Windows 上使用 `install.ps1`）。将 `X.Y.Z` 替换为所选版本号。将 `TRAIL_VERSION` 设为该版本号后，再运行已验证的副本。`latest` 所指的版本可能会变。
+
+**Linux x86_64** 需要 `curl`、`tar`、`sha256sum` 和 `flock`。[install.sh](scripts/install.sh) 会将 CLI 和 MCP 服务器安装到 `~/.local/lib/trail`，并在命令名未被占用时创建符号链接 `~/.local/bin/trail`。它不会修改 shell 配置文件。
+
+```sh
+curl -fsSL https://gettrail.dev/install.sh | sh
+```
+
+**Windows x64** 使用 PowerShell。[install.ps1](scripts/install.ps1) 会将 CLI 和 MCP 服务器安装到 `%LOCALAPPDATA%\Programs\Trail`。如果没有其他同名命令优先执行，安装脚本会将此目录追加到用户 PATH 的末尾。如需保留原有的用户 PATH，请在安装前设置 `$env:TRAIL_NO_MODIFY_PATH = '1'`。
+
+```powershell
+irm https://gettrail.dev/install.ps1 | iex
+```
+
+安装脚本从同一个版本标签下载软件包和 SHA-256 校验值，用于检测文件损坏。如果你从独立的可信来源取得了软件包的校验值，可将 `TRAIL_ARCHIVE_SHA256` 设为该值的 64 位十六进制字符串。此检查仅适用于软件包。请在运行脚本前先验证脚本。
+
+运行 `trail doctor` 检查配置。如果已有其他同名命令，请使用安装脚本显示的完整路径。`trail cli status` 会列出各个安装位置、PATH 找到的命令及其目标。`trail integrations status` 会显示智能体使用的命令。
+
+要移除 Linux 上的终端命令，请使用对应版本运行 `trail cli remove`。在 Windows 上，运行已保存的脚本 `.\install.ps1 -Remove`。它只会移除自己添加的 PATH 条目。其他仍依赖 Trail 的组件可以继续使用共享程序。若要释放磁盘空间，请先检查智能体的注册信息，完成当前任务，再运行 `trail daemon stop`。确认没有其他组件使用该安装目录后再删除。数据保存在单独的目录中。
+
+</details>
+
+### 更新
+
+运行 `trail update` 检查更新。通过 DMG 或 Homebrew 安装的 Trail Desktop 都会根据你的设置使用 Sparkle 自动更新。如果命令显示的渠道为 `app`，运行 `trail update --confirm` 会请求 Trail Desktop 安装更新。对于 `homebrew` 和 `standalone` 渠道，该命令只显示更新步骤。
+
+在 Linux 和 Windows 上，重新运行安装脚本即可更新或修复 CLI。脚本会先准备好完整的新版本再切换，并保留旧文件供正在运行的进程使用。忙碌的守护进程可以继续为兼容的客户端提供服务。如果 Trail 提示你停止旧版守护进程，请先完成当前任务。
+
+打开 Trail Desktop 会保留现有的 CLI 和智能体注册信息。Mac App 自带命令。如果 DMG 和 Homebrew 指向同一个 App，它只会显示一次。要切换智能体使用的版本，请通过目标版本运行 `trail integrations connect codex`。请在智能体中编辑自定义设置。
 
 ## 功能
 
@@ -143,7 +182,7 @@ trail screen image screen.png
 
 ## 系统要求
 
-- 搭载 Apple 芯片、运行 macOS 26.3 或更高版本的 Mac。
+- Trail Desktop 需要搭载 Apple 芯片、运行 macOS 26.3 或更高版本的 Mac。
 - 使用 iOS 模拟器需要 Xcode；使用 Android 模拟器和手机需要 Android SDK。
 - Trail Mobile：iOS 或 iPadOS 26 或更高版本。
 - iPhone 和 iPad 真机：iOS 17 或更高版本（已在 iOS 26 和 27 上测试）。用数据线配对后的 Wi-Fi 连接已在 iOS 27 上验证。
@@ -167,7 +206,7 @@ Apps/TrailMobile/Scripts/generate-project.sh
 
 ## 隐私
 
-Trail 无需账号，应用内没有统计分析。它通过 Sparkle 在 GitHub 上检查更新。
+Trail 无需账号，应用内没有统计分析。Trail Desktop 通过 Sparkle 在 GitHub 上检查更新。
 
 ## 项目状态
 

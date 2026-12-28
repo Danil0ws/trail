@@ -24,7 +24,10 @@ for name in "Trail-$VERSION.dmg" "Trail-$VERSION.dmg.sha256" "Trail-$VERSION-dSY
   install.sh install.ps1; do
   [[ -s "$name" ]] || refuse "$tag has no $name."
 done
-shasum -a 256 -c "Trail-$VERSION.dmg.sha256" trail-linux-x86_64.tar.gz.sha256 trail-windows-x86_64.zip.sha256
+for name in "Trail-$VERSION.dmg" trail-linux-x86_64.tar.gz trail-windows-x86_64.zip; do
+  actual="$(shasum -a 256 "$name")"
+  [[ "$actual" == "$(<"$name.sha256")" ]] || refuse "$name: FAILED checksum verification."
+done
 cmp "Trail-$VERSION.dmg" Trail.dmg
 # The apps that update themselves read this file: it must be of this version and of this DMG.
 size="$(wc -c <"Trail-$VERSION.dmg" | tr -d ' ')"
@@ -41,6 +44,11 @@ if [[ "$draft" == true ]]; then
   fi
   passed="$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&status=success" --jq .total_count)"
   [[ "$passed" -gt 0 ]] || refuse "CI has not passed on $commit, which the draft was built from."
+  # Compare the scripts people execute with the source of this draft, even if main has advanced.
+  for name in install.sh install.ps1; do
+    gh api "repos/$REPOSITORY/contents/scripts/$name?ref=$commit" -H 'Accept: application/vnd.github.raw+json' |
+      cmp -s "$name" - || refuse "$name does not match the source at $commit."
+  done
   gh release edit "$tag" --repo "$REPOSITORY" --draft=false --latest --target "$commit"
 else
   echo "$tag is already public."

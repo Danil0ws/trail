@@ -21,15 +21,16 @@ class PackageTests(unittest.TestCase):
         self.runner = self.root / "runner"
         for folder in (self.binaries, self.runner):
             folder.mkdir()
-        for command in package_cli.COMMANDS:
-            (self.binaries / (command + package_cli.SUFFIX)).write_bytes(command.encode())
-        (self.runner / "runner.manifest.json").write_text("{}")
-        (self.runner / "runner.apk").write_bytes(b"apk")
+        for command in ("trail", "traild", "trail.exe", "traild.exe", "trail-launcher.exe"):
+            (self.binaries / command).write_bytes(command.encode())
+        (self.runner / "trail-runner-android.manifest.json").write_text("{}")
+        (self.runner / "trail-runner-android.apk").write_bytes(b"apk")
+        (self.runner / "unrelated.txt").write_text("Must stay out of the package")
 
-    def assembled(self, name):
+    def assembled(self, name, windows=False):
         folder = self.root / name
         with patch.object(package_cli, "RUNNER", self.runner):
-            package_cli.assemble(folder, self.binaries)
+            package_cli.assemble(folder, self.binaries, windows)
         return folder
 
     def test_names_have_the_system_and_the_machine(self):
@@ -39,11 +40,14 @@ class PackageTests(unittest.TestCase):
             package_cli.package_name("darwin", "arm64")
 
     def test_both_archives_hold_one_folder_with_everything(self):
-        files = {name + package_cli.SUFFIX for name in package_cli.COMMANDS} | set(package_cli.LICENSES.values())
-        files |= {"runners/android/Artifacts/runner.manifest.json", "runners/android/Artifacts/runner.apk"}
+        common = set(package_cli.LICENSES.values()) | {
+            "runners/android/Artifacts/trail-runner-android.manifest.json",
+            "runners/android/Artifacts/trail-runner-android.apk",
+        }
         for windows in (True, False):
             with self.subTest(windows=windows):
-                folder = self.assembled(f"trail-{windows}")
+                files = common | ({"trail.exe", "traild.exe", "trail-launcher.exe"} if windows else {"trail", "traild"})
+                folder = self.assembled(f"trail-{windows}", windows)
                 path = package_cli.archive(folder, self.root / "out", windows)
                 if windows:
                     with zipfile.ZipFile(path) as package:
@@ -58,9 +62,42 @@ class PackageTests(unittest.TestCase):
                                  f"{digest}  {path.name}\n".encode())
 
     def test_a_package_without_the_android_runner_is_refused(self):
-        (self.runner / "runner.manifest.json").unlink()
+        (self.runner / "trail-runner-android.manifest.json").unlink()
         with self.assertRaisesRegex(ValueError, "no packaged Android Runner"):
             self.assembled("trail")
+
+    def test_a_stale_manifest_cannot_replace_the_apk(self):
+        (self.runner / "trail-runner-android.apk").unlink()
+        with self.assertRaisesRegex(ValueError, "no packaged Android Runner"):
+            self.assembled("trail")
+
+    def test_only_the_windows_package_requires_a_launcher(self):
+        (self.binaries / "trail-launcher.exe").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.assembled("windows", windows=True)
+        self.assertTrue((self.assembled("linux") / "trail").exists())
+
+    def test_smoke_requires_the_release_and_protocol_to_match_exactly(self):
+        daemon = {"productVersion": "1.2.3", "protocolVersion": {"major": 0, "minor": 7}}
+        command = "trail 1.2.3 (protocol 0.7, build unknown)"
+        package_cli.check_versions("1.2.3", command, daemon)
+        for said, running in (
+            (command.replace("1.2.3", "11.2.3"), daemon),
+            (command, daemon | {"productVersion": "1.2.4"}),
+            (command.replace("0.7", "0.6"), daemon),
+        ):
+            with self.subTest(said=said, running=running), self.assertRaisesRegex(ValueError, "same protocol"):
+                package_cli.check_versions("1.2.3", said, running)
+
+    def test_the_packaged_mcp_catalog_can_inspect_and_change_the_command(self):
+        tools = [{"name": name} for name in ("get_command_link", "set_command_link", "list_toolsets")]
+        report = {"tools": tools, "toolCount": 3, "visibleBytes": 400, "wireBytes": 600}
+        self.assertEqual(package_cli.check_catalog(report), "MCP catalog (3 tools, 400 visible bytes, 600 wire bytes)")
+        for missing in tools[:2]:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing["name"]):
+                package_cli.check_catalog(report | {"tools": [tool for tool in tools if tool != missing], "toolCount": 2})
+        with self.assertRaisesRegex(ValueError, "tool count"):
+            package_cli.check_catalog(report | {"tools": tools + [tools[0]], "toolCount": 4})
 
 
 if __name__ == "__main__":

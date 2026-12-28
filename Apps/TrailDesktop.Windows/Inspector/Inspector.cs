@@ -171,6 +171,11 @@ sealed partial class Shell
         var page = new ToolPage(this, target);
         activeTool = page;
         if (key == "info") page.AboutDevice();
+        if (target.Occupied)
+        {
+            if (key != "info") page.Hint("inspector.take_over");
+            return page.View;
+        }
         if (!target.On || !target.Available)
         {
             if (key != "info") page.Hint(target.Available ? "device.off" : "offline");
@@ -404,8 +409,8 @@ sealed partial class Shell
                 rows.Add(shell.CopyRow(T("info.serial"), target.Serial, T("device.copy_serial")));
             if (!string.IsNullOrEmpty(target.Reference))
                 rows.Add(shell.CopyRow(T("info.trail_reference"), target.Reference, T("info.copy_reference"), true));
-            var state = T(!target.Available ? "offline" : target.On ? "device.state.started" : "device.state.stopped");
-            var dot = Box(null, target.On ? Success : Muted, 5).Size(8, 8);
+            var state = T(target.Occupied ? "device.display_state.in_use_by_other_trail" : !target.Available ? "offline" : target.On ? "device.state.started" : "device.state.stopped");
+            var dot = Box(null, target.Occupied ? "OtherTrailBrush" : target.On ? Success : Muted, 5).Size(8, 8);
             rows.Add(Row(T("info.state"), Line(dot, Txt(state).MarginOf(8))));
             if (!string.IsNullOrEmpty(target.Model)) rows.Add(Value(T("info.model"), target.Model));
             rows.Add(Value(T("info.system"), target.OS));

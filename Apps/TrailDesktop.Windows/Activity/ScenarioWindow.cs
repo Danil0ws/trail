@@ -231,6 +231,7 @@ sealed partial class Shell
                 string? reason = target switch
                 {
                     null => T("scenario.noDevice"),
+                    { Occupied: true } => T("scenario.other_trail %@").Replace("%@", target.Name),
                     { On: false } => T("scenario.notice.off %@").Replace("%@", target.Name),
                     _ when busy => T("scenario.notice.busy %@").Replace("%@", target.Name),
                     { Agent: true } or { Eligible: false } => T("scenario.otherClient"),

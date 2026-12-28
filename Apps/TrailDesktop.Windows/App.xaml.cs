@@ -37,7 +37,7 @@ sealed partial class Shell
     double Width => root.ActualWidth > 0 ? root.ActualWidth : Window.Width;
     bool Compact => Width < 850 || !(expanded ?? Width >= 1130);
     bool OverlayTools => Width - (Compact ? 60 : 280) < 840;
-    bool InspectorOpen => device?.Eligible == true && showInspector && !OverlayTools;
+    bool InspectorOpen => device is { Eligible: true } or { Occupied: true } && showInspector && !OverlayTools;
     double CenterWidth => Width - (Compact ? 60 : 280) - (InspectorOpen ? 452 : 49);
     static readonly Thickness Zero = new(0);
 
@@ -204,7 +204,7 @@ sealed partial class Shell
     }
     void ToggleInspector()
     {
-        if (device?.Eligible != true || !streamReady) return;
+        if (!Inspectable) return;
         if (OverlayTools) { ShowTools(); return; }
         showInspector = !showInspector; Refresh();
     }

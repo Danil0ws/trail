@@ -1,7 +1,10 @@
 using System.Text.Json;
 using TrailDesktop;
 using System.Threading.Channels;
+using System.IO;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 
 static void Expect<T>(T expected, T actual, string behavior)
@@ -177,6 +180,99 @@ static void SurfaceRotationAccountsForOrientationLockedContent()
         Expect(0, Shell.RelativeTurns(turns, turns), "Content already matches the device");
 }
 
+static void TheOtherTrailIsNamedByItsWorktreeOrDataFolder()
+{
+    const string profile = @"C:\Users\dev";
+    Expect("feature-login", Shell.HolderName(@"C:\work\feature-login\rust\target\debug\traild.exe", @"C:\data", profile), "Worktree build");
+    Expect(@"~\Trail", Shell.HolderName(@"C:\Apps\Trail\traild.exe", @"C:\Users\dev\Trail", profile), "Folder in the profile");
+    Expect(@"C:\Users\developer\Trail", Shell.HolderName("", @"C:\Users\developer\Trail", profile), "Another profile with the same start");
+    Expect(@"uat\home", Shell.HolderName("", @"C:\Users\dev\AppData\Local\Trail-dev\some-long-worktree\uat\home", profile), "Long folder");
+}
+
+static void ADeviceOfAnotherTrailIsWatchedUntilItIsTakenOver()
+{
+    static JsonElement Describe(string state, int? process) => JsonSerializer.SerializeToElement(new
+    {
+        deviceId = "android:TESTSERIAL01", displayState = state,
+        holder = process == null ? null : new { processId = process, dataHome = @"C:\data" }
+    });
+    using var device = new Device(null!, Describe("inUseByOtherTrail", 7), default);
+    Expect((true, true, false), (device.Available, device.Held, device.Eligible), "Held elsewhere");
+    device.TakingOver = true;
+    Expect((true, false, false), (device.Occupied, device.Held, device.Eligible), "Taking over");
+    device.TakingOver = false;
+    device.Released = device.HolderKey;
+    Expect(false, device.Held, "A stale list does not give the device back");
+    device.Data = Describe("inUseByOtherTrail", 8);
+    Expect(true, device.Held, "Another holder");
+    device.Data = Describe("on", null);
+    Expect((false, true), (device.Occupied, device.Eligible), "Free device");
+
+    var late = new TrailException("timeout");
+    Expect((true, false), (Shell.WaitsForHolder(late, true), Shell.WaitsForHolder(late, false)), "No Session there yet");
+    Expect(false, Shell.WaitsForHolder(new TrailException("daemon_unavailable"), true), "A Trail that cannot be reached is a failure");
+}
+
+static void TheShellAndItsScreenTurnTogether()
+{
+    static byte[] Png(int width, int height, Func<int, int, bool> opaque)
+    {
+        var pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (opaque(x, y)) pixels[(y * width + x) * 4 + 3] = 255;
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4)));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+    static int Alpha(BitmapSource image, int x, int y)
+    {
+        var pixel = new byte[4];
+        image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return pixel[3];
+    }
+    static object Area(double x, double y, double width, double height) => new { x, y, width, height };
+    var descriptor = JsonSerializer.SerializeToElement(new
+    {
+        frameSize = new { width = 60, height = 100 },
+        displayRect = Area(10, 20, 40, 70),
+        cornerRadii = new { topLeft = 1, topRight = 2, bottomRight = 3, bottomLeft = 4 },
+        screenGeometry = new { display = new { contentRotation = 0 } },
+        layers = new object[]
+        {
+            new { role = "shell_underlay", sha256 = "shell", sourceRect = Area(0, 0, 60, 100), destinationRect = Area(0, 0, 60, 100) },
+            new { role = "display_mask", sha256 = "mask", maskPolarity = "occluded_alpha", sourceRect = Area(0, 0, 40, 70), destinationRect = Area(10, 20, 40, 70) }
+        }
+    });
+    var assets = new Dictionary<string, byte[]>
+    {
+        // A case five points in from each side, with a button on the right.
+        ["shell"] = Png(60, 100, (x, y) => x is >= 5 and < 55 || (x < 58 && x >= 55 && y is >= 40 and < 45)),
+        // Only the top left corner is covered.
+        ["mask"] = Png(40, 70, (x, y) => x < 4 && y < 4)
+    };
+    var frame = DeviceFrame.Read(descriptor, key => assets[key]);
+    Expect((new Rect(5, 0, 50, 100), 0d), (frame.Body, frame.BodyCorner), "The square case without its button");
+    Expect((0, 255), (Alpha(frame.Mask!, 1, 1), Alpha(frame.Mask!, 20, 30)), "Covered corner and visible screen");
+    Expect((true, false), (frame.Fits(1080, 1890), frame.Fits(1890, 1080)), "Picture of this display");
+
+    var side = frame.For(1);
+    Expect(new Size(100, 60), side.Size, "Shell on its side");
+    Expect(new Rect(10, 10, 70, 40), side.Display, "Opening on its side");
+    Expect(new CornerRadius(4, 1, 2, 3), side.Corners, "Corners follow the turn");
+    Expect((0, 255), (Alpha(side.Mask!, 68, 1), Alpha(side.Mask!, 1, 1)), "The covered corner moves to the right");
+    var back = side.For(0);
+    Expect((frame.Size, frame.Display, frame.Corners), (back.Size, back.Display, back.Corners), "Back upright");
+
+    var outside = JsonSerializer.SerializeToElement(new { frameSize = new { width = 10, height = 10 }, displayRect = Area(5, 5, 10, 10) });
+    bool refused = false;
+    try { DeviceFrame.Read(outside, _ => []); }
+    catch (InvalidDataException) { refused = true; }
+    Expect(true, refused, "A display outside the shell");
+}
+
 static void OnlyAnInterruptedSubscriptionGetsABoundedRetry()
 {
     var policy = new TrailClient.ObservationRecovery(2);
@@ -303,6 +399,9 @@ ThePillTracksSelectionIndependentlyOfTheObservedApp();
 AStillFrameOccupiesTheWholeMediaInterval();
 DeviceTimeUsesTheObservedInstantAndTheDeviceZone();
 SurfaceRotationAccountsForOrientationLockedContent();
+TheOtherTrailIsNamedByItsWorktreeOrDataFolder();
+ADeviceOfAnotherTrailIsWatchedUntilItIsTakenOver();
+TheShellAndItsScreenTurnTogether();
 OnlyAnInterruptedSubscriptionGetsABoundedRetry();
 Console.WriteLine("Trail Desktop regression checks passed.");
 

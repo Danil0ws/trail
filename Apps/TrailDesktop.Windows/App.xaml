@@ -3,6 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <SolidColorBrush x:Key="CliBrush" Color="#A855DC"/>
+        <SolidColorBrush x:Key="OtherTrailBrush" Color="#F7630C"/>
         <Style x:Key="Flat" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>

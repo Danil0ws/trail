@@ -22,9 +22,20 @@ sealed class Device(TrailClient api, JsonElement data, CancellationToken lifetim
         "wifi" => "wifi", "usb" => "usb", _ => ""
     };
     public string State => Data.Str("displayState");
-    public bool Available => State is "on" or "inUse" or "off" or "connected";
-    public bool On => State is "on" or "inUse";
-    public bool Eligible => Available && On && Data.Field("holder").ValueKind is (JsonValueKind.Undefined or JsonValueKind.Null) &&
+    public bool Available => State is "on" or "inUse" or "off" or "connected" or "inUseByOtherTrail";
+    public bool On => State is "on" or "inUse" or "inUseByOtherTrail";
+
+    // The other Trail on this computer that drives the device. A daemon that restarts is another holder.
+    public string HolderKey => Data.Field("holder") is { ValueKind: JsonValueKind.Object } holder
+        ? holder.Str("dataHome") + "|" + holder.Field("processId") : "";
+    public string HolderName => Shell.HolderName(Data.Field("holder").Str("executable"), Data.Field("holder").Str("dataHome"),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+    public string Released = "";
+    public bool TakingOver;
+    public bool Held => State == "inUseByOtherTrail" && HolderKey != "" && HolderKey != Released && !TakingOver;
+    public bool Occupied => Held || TakingOver;
+
+    public bool Eligible => State is "on" or "inUse" && Data.Field("holder").ValueKind is (JsonValueKind.Undefined or JsonValueKind.Null) &&
         (!Physical || State == "inUse" && Data.Field("usage").Flag("requested"));
 
     public int InspectorGroup;
@@ -141,6 +152,7 @@ sealed partial class Shell
         var old = device;
         var eligible = old?.Eligible;
         var state = old?.State;
+        var holder = old is { Held: true } ? old.HolderKey : null;
         var boot = old?.Data.Str("bootIdentity");
         var remaining = devices.ToDictionary(d => d.Id);
         devices.Clear();
@@ -149,6 +161,7 @@ sealed partial class Shell
             if (!remaining.Remove(descriptor.Str("deviceId"), out var next))
                 next = new Device(client!, descriptor, connection!.Token);
             next.Data = descriptor;
+            if (next.HolderKey == "") next.Released = "";
             devices.Add(next);
         }
 
@@ -160,14 +173,14 @@ sealed partial class Shell
             if (old != null || idle != null) Select(idle, true);
             else { Devices(Compact && !drawerNav); Mirror(); }
         }
-        else if (eligible != old.Eligible || Rebooted(boot, old.Data.Str("bootIdentity")))
+        else if (!old.TakingOver && (eligible != old.Eligible || holder != (old.Held ? old.HolderKey : null) || Rebooted(boot, old.Data.Str("bootIdentity"))))
         {
             Select(old, true);
         }
         else
         {
             Devices(Compact && !drawerNav);
-            if (old.State != state && !old.Eligible) Mirror();
+            if (old.State != state && !old.Eligible && !old.Occupied) Mirror();
         }
         foreach (var removed in remaining.Values) removed.Dispose();
         SyncActivity();
@@ -176,9 +189,12 @@ sealed partial class Shell
     static bool Rebooted(string? before, string after) =>
         !string.IsNullOrEmpty(before) && after.Length > 0 && before != after;
 
+    // A device another Trail holds still tells its own facts.
+    bool Inspectable => device is { Occupied: true } || device is { Eligible: true } && streamReady;
+
     void RefreshInspector()
     {
-        if (device is null || !device.Eligible || !streamReady)
+        if (!Inspectable)
         {
             CloseInspector();
             inspector.Children.Clear();
@@ -195,6 +211,7 @@ sealed partial class Shell
         device?.Applications.ApplyContext(default);
         heldTurns = null;
         requestedTurns = null;
+        screenCorner = 0;
         selection?.Cancel();
         selection?.Dispose();
         selection = null;
@@ -221,6 +238,13 @@ sealed partial class Shell
                 _ = WatchSelectionAsync(d, selection.Token);
                 _ = WatchCatalogAsync(d, selection.Token);
                 _ = WatchOrientationAsync(d, selection.Token);
+                _ = FollowFrameAsync(d, selection.Token);
+            }
+            else if (d?.Held == true)
+            {
+                selection = CancellationTokenSource.CreateLinkedTokenSource(d.Token);
+                _ = FollowFrameAsync(d, selection.Token);
+                StartStream(d, selection.Token);
             }
         }
         Refresh();
@@ -303,6 +327,8 @@ sealed partial class Shell
             items.Add(Option(T(target.On ? "command.shutdown_device" : "device.start.action"), "power",
                 () => Execute(target, target.On ? "/v0/device-stops" : "/v0/device-starts", new { deviceId = target.Id })));
         }
+        if (target.Physical && target.Held)
+            items.Add(Option(T("control.take_over"), "take-over", () => { Select(target); TakeOver(target); }));
         items.Add(Option(T("device.copy_serial"), "copy", () => Copy(target.Serial)));
         return MenuOf(items.ToArray());
     }
@@ -325,7 +351,10 @@ sealed partial class Shell
         TrailException { Code: "missing_cli" } => "connection.install",
         TrailException { Code: "unauthorized" or "invalid_registry" or "authentication_failed" } => "connection.identity",
         TrailException { Code: "device_not_found" or "device_unavailable" } => "offline",
-        TrailException { Code: "device_in_use" or "control_held" } => "device.busy",
+        TrailException { Reason: "holder_unresponsive" } => "error.device_holder_unresponsive",
+        TrailException { Reason: "holder_still_releasing" } => "error.device_holder_still_releasing",
+        TrailException { Code: "device_in_use" } => "device.display_state.in_use_by_other_trail",
+        TrailException { Code: "control_held" } => "device.busy",
         TrailException { Code: "capability_unavailable" or "capability_missing" or "unsupported" or "not_supported" } => "unsupported",
         TrailException { Code: "permission_denied" } => "request.denied",
         OperationCanceledException => "request.timeout",

@@ -17,7 +17,9 @@ sealed class MirrorStream(Device device, Action<JsonElement> status, Action<Bitm
         Send(new
         {
             type = "stream.open", requestId = RequestId(), deviceId = device.Id,
-            clientKind = "desktop", clientInstanceId = device.Api.InstanceId
+            clientKind = "desktop", clientInstanceId = device.Api.InstanceId,
+            // Another Trail's screen: its Session stays as it is and takes nothing from here.
+            watch = device.Held
         });
 
         var sender = controls.DrainAsync((body, token) => TrailClient.SendAsync(socket, body, token), session.Token);
@@ -80,7 +82,7 @@ sealed partial class Shell
     CancellationTokenSource? streamLife;
     bool streamReady;
     string? streamIssue;
-    readonly Image display = new() { Stretch = Stretch.Uniform, Focusable = true };
+    readonly Image display = new() { Stretch = Stretch.Fill, Focusable = true };
     readonly Border highlight = Box(null, null, 3, Accent);
     readonly Grid surface = new();
     string? gesture;
@@ -100,11 +102,7 @@ sealed partial class Shell
 
     // The device can turn while an orientation-locked application keeps its buffer unchanged.
     // WPF inverts this layout transform for GetPosition(display), including captured gestures.
-    void OrientSurface()
-    {
-        surface.LayoutTransform = ViewTurns == 0 ? Transform.Identity : new RotateTransform(90 * ViewTurns);
-        FitVisibleDisplay();
-    }
+    void OrientSurface() => FitVisibleDisplay();
 
     async Task WatchOrientationAsync(Device d, CancellationToken ct)
     {
@@ -115,6 +113,10 @@ sealed partial class Shell
                 if (ct.IsCancellationRequested || device != d) return;
                 var value = update.Field("value");
                 if (value.Str("state") == "available") value = value.Field("data");
+                var radius = value.Field("geometry").Field("cornerRadii").Field("topLeft");
+                var pixels = value.Field("geometry").Field("pixelSize");
+                if (radius.ValueKind == JsonValueKind.Number && pixels.ValueKind == JsonValueKind.Object)
+                    screenCorner = radius.GetDouble() / Math.Max(1, Math.Min(pixels.Field("width").GetDouble(), pixels.Field("height").GetDouble()));
                 var pose = value.Field("geometry").Str("devicePhysicalOrientation");
                 int next = Array.IndexOf(Orientations, pose);
                 if (next < 0 || heldTurns == next && requestedTurns == null) return;
@@ -161,7 +163,10 @@ sealed partial class Shell
             catch (Exception ex)
             {
                 if (ct.IsCancellationRequested) return;
-                var retry = ex is TrailException { Code: "host_transport_unavailable" or "timeout" or "daemon_unavailable" };
+                // The other Trail has the device but no Session yet: its screen comes when it opens one.
+                if (WaitsForHolder(ex, d.Held) && !streamReady) continue;
+                var retry = ex is TrailException { Code: "host_transport_unavailable" or "timeout" or "daemon_unavailable" } ||
+                    d.Held && ex is TrailException { Code: "device_in_use" };
                 long now = Environment.TickCount64;
                 if (streamReady && now - retrySince >= 3000) failures = 0;
                 if (failures == 0) retrySince = now;
@@ -181,6 +186,9 @@ sealed partial class Shell
             }
         }
     }
+
+    // The daemon bounds each wait, so asking again right away is not a busy loop.
+    internal static bool WaitsForHolder(Exception error, bool held) => held && error is TrailException { Code: "timeout" };
 
     async Task RunStreamAsync(Device d, CancellationToken ct)
     {
@@ -219,7 +227,12 @@ sealed partial class Shell
             var resize = display.Source?.Width != image.Width || display.Source.Height != image.Height || rotation != turns;
             turns = rotation;
             display.Source = image;
-            if (resize) OrientSurface();
+            if (resize)
+            {
+                OrientSurface();
+                // A fold changed the panel on screen: its shell is another one.
+                if (d.Eligible && frames.ContainsKey(d.Id) && VisibleFrame(d) == null) _ = ResolveFrameAsync(d, ct);
+            }
             if (!streamReady || resize)
             {
                 streamReady = true;
@@ -273,6 +286,7 @@ sealed partial class Shell
         display.MouseLeftButtonDown += (_, e) =>
         {
             FinishScroll();
+            if (!CanUse && device is { Held: true } or { Agent: true }) Nudge();
             if (!CanUse || gesture != null) return;
             latest = Coordinates(e);
             if (!display.CaptureMouse()) return;

@@ -2761,6 +2761,29 @@
         }
       }
     },
+    "device.display_state.in_use_by_other_trail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Use by Another Trail"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em Uso por Outro Trail"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正被另一个Trail使用"
+          }
+        }
+      }
+    },
     "device.filter.all": {
       "extractionState": "manual",
       "localizations": {
@@ -3125,6 +3148,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "在设备上使用录屏 (Ctrl+R)。"
+          }
+        }
+      }
+    },
+    "error.device_holder_still_releasing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other Trail is still letting the device go. Try again in a moment."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O outro Trail ainda está liberando o dispositivo. Tente novamente em instantes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一个Trail仍在释放设备。请稍后重试。"
+          }
+        }
+      }
+    },
+    "error.device_holder_unresponsive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other copy of Trail on this computer didn’t respond. Quit it, then take over the device again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A outra cópia do Trail neste computador não respondeu. Feche-a e assuma o dispositivo novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的另一个Trail没有响应。请退出它，然后重新接管设备。"
           }
         }
       }
@@ -4114,6 +4183,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "屏幕阅读器"
+          }
+        }
+      }
+    },
+    "inspector.take_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take over the device to inspect it"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assuma o dispositivo para inspecioná-lo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接管设备以进行检查"
           }
         }
       }
@@ -8258,6 +8350,29 @@
         }
       }
     },
+    "scenario.other_trail %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another Trail on this PC is using %@. Quit it to run the scenario here."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outro Trail neste PC está usando %@. Feche-o para executar o cenário aqui."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 PC 上的另一个 Trail 正在使用“%@”。请退出它，以便在此处运行场景。"
+          }
+        }
+      }
+    },
     "scenario.pill.collapse": {
       "extractionState": "manual",
       "localizations": {
@@ -10554,6 +10669,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "扬声器"
+          }
+        }
+      }
+    },
+    "surface.taking_over": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taking Over…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assumindo…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在接管…"
           }
         }
       }

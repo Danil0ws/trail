@@ -85,7 +85,13 @@ sealed partial class Shell
                 var row = new DockPanel(); DockPanel.SetDock(disc, Dock.Left); row.Children.Add(disc);
                 if (!compact)
                 {
-                    if (d.Link != "")
+                    if (d.Occupied)
+                    {
+                        var user = Icon("person-using", 16, Muted).MarginOf(8, 0, 2);
+                        user.ToolTip = T("device.display_state.in_use_by_other_trail");
+                        DockPanel.SetDock(user, Dock.Right); row.Children.Add(user);
+                    }
+                    else if (d.Link != "")
                     {
                         var link = Icon(d.Link, 16, Muted).MarginOf(8, 0, 2);
                         DockPanel.SetDock(link, Dock.Right); row.Children.Add(link);

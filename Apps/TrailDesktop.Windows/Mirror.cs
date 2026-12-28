@@ -7,7 +7,8 @@ sealed partial class Shell
     void Mirror()
     {
         if (mirrorHost.Parent is Panel previousHost) previousHost.Children.Remove(mirrorHost);
-        if (surface.Parent is Border oldSurface) oldSurface.Child = null;
+        if (surface.Parent is DeviceView oldView) oldView.Release();
+        (takeButton, holderPill) = (null, null);
         if (mirrorHost.Parent is Window hostWindow) hostWindow.Content = null;
         center.Children.Clear();
         mirrorHost.Children.Clear();
@@ -43,13 +44,12 @@ sealed partial class Shell
         };
         actions.Children.Add(more);
         var head = Stack(Pair(Txt(target.Name, 20, true), actions).MarginOf(22, 6, 10, 6), Rule());
-        if (!target.Eligible)
+        if (!target.Eligible && !target.Occupied)
         {
             var message = target.State switch
             {
                 "off" => "device.off",
-                "starting" or "opening" or "stopping" or "reconnecting" => "connection.wait",
-                "inUseByOtherTrail" => "device.busy",
+                "starting" or "opening" or "stopping" or "reconnecting" or "inUseByOtherTrail" => "connection.wait",
                 "connected" => "device.connected",
                 _ => "offline"
             };
@@ -68,15 +68,23 @@ sealed partial class Shell
                 ActionButton("window.attach", Detach).MarginOf(0, 14)).Place(H.Center)));
         }
         else center.Children.Add(Above(head, mirrorHost));
+        // Take Over stays at hand whatever the other Trail's picture does.
+        void Waiting(params UIElement[] notice)
+        {
+            var column = Stack(notice);
+            if (target.Held) column.Children.Add(Controls(target).MarginOf(0, 24));
+            mirrorHost.Children.Add(column.Place(target.Held ? H.Stretch : H.Center));
+            foreach (var item in notice.OfType<FrameworkElement>()) item.HorizontalAlignment = H.Center;
+        }
         if (streamIssue != null)
         {
-            mirrorHost.Children.Add(Stack(Txt(streamIssue), ActionButton("retry", () => Select(target, true), true)
-                .Place(H.Center).MarginOf(0, 12)).Place(H.Center));
+            Waiting(Txt(streamIssue), ActionButton("retry", () => Select(target, true), true).Place(H.Center).MarginOf(0, 12));
             return;
         }
-        if (!streamReady)
+        if (!streamReady && !(target.TakingOver && display.Source != null))
         {
-            mirrorHost.Children.Add(Stack(new ProgressBar { IsIndeterminate = true, Width = 150 }, Txt(T("video.wait")).MarginOf(0, 10)).Place(H.Center));
+            Waiting(new ProgressBar { IsIndeterminate = true, Width = 150 },
+                Txt(T(target.TakingOver ? "surface.taking_over" : "video.wait")).Place(H.Center).MarginOf(0, 10));
             return;
         }
 
@@ -93,37 +101,34 @@ sealed partial class Shell
         Panel.SetZIndex(bottom, 5);
         stage.Children.Add(bottom);
 
-        var frame = Box(null, null, 18, Edge);
-        frame.Background = Brushes.Black;
-        frame.Padding = new Thickness(7);
-        Grid.SetRow(frame, 1);
-        frame.Child = surface;
-        frame.Margin = new Thickness(6, 16, 6, 16);
-        frame.HorizontalAlignment = H.Center;
-        frame.VerticalAlignment = V.Center;
-        stage.Children.Add(frame);
+        var ring = target.Held ? "OtherTrailBrush" : Running ? Accent : target.Agent ? "CliBrush" : null;
+        var view = new DeviceView(VisibleFrame(target), surface, screenCorner, ring) { Margin = new Thickness(6, 16, 6, 16) };
+        Grid.SetRow(view, 1);
+        stage.Children.Add(view);
+        if (target.TakingOver)
+        {
+            var notice = Stack(new ProgressBar { IsIndeterminate = true, Width = 120 },
+                Txt(T("surface.taking_over"), 14, true).Place(H.Center).MarginOf(0, 12));
+            var card = Box(notice.MarginOf(24, 20, 24, 18), "SolidBackgroundFillColorSecondaryBrush", 8, Edge).Place(H.Center);
+            Grid.SetRow(card, 1);
+            stage.Children.Add(card);
+        }
         mirrorHost.Children.Add(stage);
-        FitDisplay(frame);
+        FitDisplay(view);
     }
 
     void FitVisibleDisplay()
     {
-        if (surface.Parent is Border frame) FitDisplay(frame);
+        if (surface.Parent is DeviceView view) FitDisplay(view);
     }
 
-    void FitDisplay(Border frame)
+    void FitDisplay(DeviceView view)
     {
         if (display.Source is not BitmapSource image) return;
-        if (frame.Parent is not Grid area || frame.Child == null) return;
-        var aspect = image.PixelWidth / (double)image.PixelHeight;
-        bool swapsAxes = (ViewTurns & 1) == 1;
-        if (swapsAxes) aspect = 1 / aspect;
-        var host = (Grid)area.Parent;
+        if (view.Parent is not Grid { Parent: Grid host }) return;
         if (host.ActualHeight <= 0 || host.ActualWidth <= 0) return;
-        double maxHeight = Math.Max(44, host.ActualHeight - 32 - 44 - 44 - 32 - 16);
-        double width = Math.Min(Math.Max(24, host.ActualWidth - 52), maxHeight * aspect);
-        double height = width / aspect;
-        surface.Size(swapsAxes ? height : width, swapsAxes ? width : height);
+        var available = new Size(Math.Max(24, host.ActualWidth - 36), Math.Max(44, host.ActualHeight - 32 - 44 - 44 - 32));
+        view.Fit(new Size(image.PixelWidth, image.PixelHeight), available, ViewTurns);
     }
 
     static Grid ControlPill(params UIElement[] controls)
@@ -142,6 +147,8 @@ sealed partial class Shell
             b.MinWidth = 36;
             return b.Size(36, 36);
         }
+        if (target.Held)
+            return HolderControls(target.HolderName, "person-using", "OtherTrailBrush", () => TakeOver(target), null);
         var capture = ControlPill(Press("screenshot", "command.screenshot", Screenshot),
             Press(Recording ? "stop" : "record", Recording ? "command.stop_recording" : "command.record_screen", Record));
         if (Running)
@@ -159,11 +166,8 @@ sealed partial class Shell
         {
             var name = target.Controller.Field("client").Str("name");
             if (name == "") name = target.Controller.Field("client").Str("kind");
-            var take = Tool("agent", T("control.take_over"), () => Execute(target, "/v0/device-control-releases", new { deviceId = target.Id }), true);
-            var agent = Txt(T("control.agent_using %@").Replace("%@", name));
-            agent.MaxWidth = Math.Max(60, CenterWidth - 315);
-            agent.ToolTip = agent.Text;
-            return Line(ControlPill(agent.MarginOf(10, 0, 10), take), capture).Place(H.Center);
+            return HolderControls(name, "agent", "CliBrush",
+                () => Execute(target, "/v0/device-control-releases", new { deviceId = target.Id }), capture);
         }
         var keys = new List<UIElement> { Press("home", "command.home", () => Command("home")) };
         if (target.Android) keys.Add(Press("back", "command.back", () => Command("back")));

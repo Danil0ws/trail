@@ -7,9 +7,10 @@ using System.Text.RegularExpressions;
 
 namespace TrailDesktop;
 
-sealed class TrailException(string code) : Exception(code)
+sealed class TrailException(string code, string reason = "") : Exception(code)
 {
     public string Code { get; } = code;
+    public string Reason { get; } = reason;
 }
 
 static class Wire
@@ -48,7 +49,8 @@ static class Wire
         var code = response.Field("error").Str("code");
         if (code.Length == 0) code = response.Str("errorCode");
         if (code.Length == 0) code = response.Str("code");
-        return new TrailException(code.Length == 0 ? "operation_failed" : code);
+        var reason = response.Field("error").Items("details").FirstOrDefault(x => x.Str("key") == "reason").Str("value");
+        return new TrailException(code.Length == 0 ? "operation_failed" : code, reason);
     }
 }
 
@@ -227,6 +229,22 @@ sealed partial class TrailClient : IDisposable
 
     public Task<JsonElement> PostAsync(string path, object payload, CancellationToken ct, bool confirm = false)
     {
+        var request = Post(path, payload);
+        if (confirm) request.Headers.Add("Trail-Confirm", "true");
+        return RequestAsync(request, ct);
+    }
+
+    // A response whose body is the asset itself.
+    public async Task<byte[]> AssetAsync(string path, object payload, CancellationToken ct)
+    {
+        using var request = Post(path, payload);
+        using var response = await http.SendAsync(request, ct);
+        var data = await response.Content.ReadAsByteArrayAsync(ct);
+        return response.IsSuccessStatusCode ? data : throw JsonSerializer.Deserialize<JsonElement>(data).Failure();
+    }
+
+    HttpRequestMessage Post(string path, object payload)
+    {
         var body = JsonSerializer.SerializeToNode(payload)!.AsObject();
         if (IdentityPaths.Contains(path))
         {
@@ -238,8 +256,7 @@ sealed partial class TrailClient : IDisposable
             Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body))
         };
         request.Content.Headers.ContentType = new("application/json");
-        if (confirm) request.Headers.Add("Trail-Confirm", "true");
-        return RequestAsync(request, ct);
+        return request;
     }
 
     async Task<JsonElement> RequestAsync(HttpRequestMessage request, CancellationToken ct)

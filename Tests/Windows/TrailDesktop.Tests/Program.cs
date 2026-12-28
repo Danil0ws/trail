@@ -32,11 +32,102 @@ static void StoppingAScenarioDoesNotMarkTheInterruptedStepAsFailed()
     Expect("failed", Shell.StepVerdict(failed), "Failed step");
 }
 
-static void OpeningAStoppedAppLaunchesIt()
+static void ThePillTracksSelectionIndependentlyOfTheObservedApp()
 {
-    Expect("launch", Shell.OpenOperation("not-running"), "Stopped app");
-    foreach (var state in new[] { "foreground", "visible", "background", "obscured", "unknown" })
-        Expect("activate", Shell.OpenOperation(state), state);
+    const string first = "com.example.app", second = "com.example.other";
+    var context = new AppContextState();
+    static JsonElement Observe(string? selected, string? observed, string presence, string? hint = null) =>
+        JsonSerializer.SerializeToElement(new
+        {
+            selectedApplicationId = selected,
+            surfaceApplicationId = observed,
+            surface = observed == null ? "unknown" : "application",
+            visibleApplicationIds = observed == null ? Array.Empty<string>() : [observed],
+            applicationPresence = new
+            {
+                origin = "unresolved",
+                presence,
+                observedApplicationId = observed,
+                hint = hint == null ? null : new { applicationId = hint, revision = new { generation = 1, sequence = 1 } }
+            }
+        });
+    static JsonElement Inventory(bool system = false) => JsonSerializer.SerializeToElement(new
+    {
+        applications = new[]
+        {
+            new { applicationId = first, name = "Example App", system = false },
+            new { applicationId = second, name = "Other App", system }
+        }
+    });
+
+    var arrival = Observe(null, first, "unknown", first);
+    context.ApplyContext(arrival);
+    Expect(new AppBar(first, first, null, null, null), context.Bar, "A surface alone has no lifecycle action");
+    Expect(true, context.UpdateInventory(Inventory()), "The app name can arrive later");
+    var observed = new AppBar(first, "Example App", null, null, null);
+    Expect(observed, context.Bar, "Unselected foreground app after connection");
+    Expect(false, context.ApplyContext(arrival), "Repeated observation");
+    Expect(true, context.ApplyContext(Observe(first, first, "unknown", first)), "Same ID gets selected");
+    Expect(new AppBar(first, "Example App", first, "unknown", null), context.Bar, "Explicit choice without a different hint");
+    Expect(true, context.ApplyContext(arrival), "Same ID returns to observation only");
+    Expect(observed, context.Bar, "Selection cleared");
+    foreach (var presence in new[] { "foreground", "visible", "obscured", "unknown" })
+    {
+        context.ApplyContext(Observe(first, first, presence));
+        Expect(new AppBar(first, "Example App", first, presence, null), context.Bar, presence);
+    }
+    context.ApplyContext(Observe(first, null, "background"));
+    Expect(new AppOffer("application.presence.background", "activate", first), context.Bar.Offer, "Background app");
+    context.ApplyContext(Observe(first, null, "not-running"));
+    Expect(new AppOffer("application.presence.not_running", "launch", first), context.Bar.Offer, "Stopped app");
+    context.ApplyContext(Observe(first, second, "unknown"));
+    Expect(null, context.Bar.Offer, "The observed ID is not a switch hint");
+    Expect(true, context.ApplyContext(Observe(first, second, "unknown", second)), "Hint arrives for the same selection");
+    Expect(new AppOffer("app_pill.hint %@", "select", second, "Other App"), context.Bar.Offer, "Switch targets the hint");
+    Expect(first, context.Bar.SelectedId, "A hint cannot change the selection");
+    Expect(true, context.UpdateInventory(Inventory(system: true)), "A system app is never offered for selection");
+    Expect(new AppOffer("application.presence.background", "launch", first), context.Bar.Offer, "Open without relaunch");
+    context.ApplyContext(Observe(first, first, "unknown", first));
+    Expect(null, context.Bar.Offer, "No suggestion for the same app");
+    context.ApplyContext(JsonSerializer.SerializeToElement(new
+    {
+        surfaceApplicationId = second,
+        applicationPresence = new { observedApplicationId = first, presence = "unknown" }
+    }));
+    Expect(observed, context.Bar, "The presence observation takes precedence over the surface");
+    context.ApplyContext(JsonSerializer.SerializeToElement(new { surfaceApplicationId = second }));
+    Expect(new AppBar(second, "Other App", null, null, null), context.Bar, "Surface without a selection or presence");
+    context.ApplyContext(Observe(null, null, "unknown"));
+    Expect(default(AppBar), context.Bar, "Empty observation clears the previous app");
+}
+
+static void DeviceTimeUsesTheObservedInstantAndTheDeviceZone()
+{
+    static JsonElement Settings(object? time, string zone) =>
+        JsonSerializer.SerializeToElement(new { deviceTime = time, effectiveTimeZone = zone });
+    var instant = new DateTimeOffset(2023, 7, 8, 2, 45, 30, TimeSpan.Zero);
+    var epoch = new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    var numeric = Settings((instant - epoch).TotalSeconds, "America/Sao_Paulo");
+    var iso = Settings(instant.ToOffset(TimeSpan.FromHours(2)).ToString("O"), "America/Sao_Paulo");
+    var original = UI.Language;
+    try
+    {
+        foreach (var lang in new[] { "en", "pt-BR", "zh-Hans" })
+        {
+            UI.Language = lang;
+            string expected = instant.AddHours(-3).ToString("t", System.Globalization.CultureInfo.GetCultureInfo(lang));
+            Expect(expected, Shell.DeviceTime(numeric), "Foundation seconds in the device zone");
+            Expect(expected, Shell.DeviceTime(iso), "Absolute time in the device zone");
+        }
+        Expect(instant.ToString("t", UI.LanguageCulture), Shell.DeviceTime(Settings(instant, "UTC")), "Zone change");
+        Expect(null, Shell.DeviceTime(Settings(null, "UTC")), "Missing time");
+        Expect(null, Shell.DeviceTime(Settings(0, "")), "Missing device zone");
+        Expect(null, Shell.DeviceTime(Settings(0, "Invalid/Zone")), "Bad device zone");
+        Expect(null, Shell.DeviceTime(Settings(1e30, "UTC")), "Out of range");
+        Expect(null, Shell.DeviceTime(Settings("invalid", "UTC")), "Malformed timestamp");
+        Expect(null, Shell.DeviceTime(Settings("2001-01-01T00:00:00", "UTC")), "No offset for an absolute time");
+    }
+    finally { UI.Language = original; }
 }
 
 static void SurfaceRotationAccountsForOrientationLockedContent()
@@ -169,7 +260,8 @@ await StreamControlsWaitForTheirOwnReplyAndKeepGestureBoundaries();
 
 CaptureDatesUseTheFoundationEpochOrAnAbsoluteTimestamp();
 StoppingAScenarioDoesNotMarkTheInterruptedStepAsFailed();
-OpeningAStoppedAppLaunchesIt();
+ThePillTracksSelectionIndependentlyOfTheObservedApp();
+DeviceTimeUsesTheObservedInstantAndTheDeviceZone();
 SurfaceRotationAccountsForOrientationLockedContent();
 OnlyAnInterruptedSubscriptionGetsABoundedRetry();
 Console.WriteLine("Trail Desktop regression checks passed.");

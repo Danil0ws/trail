@@ -29,12 +29,11 @@ sealed class Device(TrailClient api, JsonElement data, CancellationToken lifetim
 
     public int InspectorGroup;
     public int[] InspectorTabs = new int[4];
-    public string? AppId, AppName;
+    public readonly AppContextState Applications = new();
+    public string? AppId => Applications.Bar.DisplayId;
+    public string? AppName => Applications.Bar.Title;
     public BitmapSource? AppIcon;
     public CancellationTokenSource? IconLife;
-    public string Presence = "";
-    public bool ExplicitApp;
-    public readonly Dictionary<string, string> Titles = new();
     public JsonElement Controller;
     public bool Agent => Controller.Field("client").ValueKind == JsonValueKind.Object &&
         Controller.Field("client").Str("instanceId") != Api.InstanceId;
@@ -193,6 +192,7 @@ sealed partial class Shell
         CloseInspector();
         StopStream();
         CancelAppIcon();
+        device?.Applications.ApplyContext(default);
         heldTurns = null;
         requestedTurns = null;
         selection?.Cancel();
@@ -221,7 +221,6 @@ sealed partial class Shell
                 _ = WatchSelectionAsync(d, selection.Token);
                 _ = WatchCatalogAsync(d, selection.Token);
                 _ = WatchOrientationAsync(d, selection.Token);
-                if (d.AppId is { } id) LoadAppIcon(d, id, selection.Token);
             }
         }
         Refresh();
@@ -247,6 +246,7 @@ sealed partial class Shell
                         Mirror();
                         RefreshInspector();
                     }
+                    else ApplyApplicationContext(d, default, ct);
                     return;
                 }
                 if (value.Flag("available") || value.Str("state") == "available") value = value.Field("data");
@@ -264,18 +264,7 @@ sealed partial class Shell
                 }
                 else
                 {
-                    var selected = value.Str("selectedApplicationId");
-                    var foreground = value.Str("surfaceApplicationId");
-                    var id = selected.Length > 0 ? selected : foreground;
-                    d.ExplicitApp = selected.Length > 0;
-                    var presence = value.Field("applicationPresence").Str("presence");
-                    var changed = presence != d.Presence;
-                    d.Presence = presence;
-                    if (id == (d.AppId ?? ""))
-                    {
-                        if (changed) Mirror();
-                    }
-                    else SelectApp(id, d.Titles.GetValueOrDefault(id, id));
+                    ApplyApplicationContext(d, value, ct);
                 }
             }, ct);
         }
@@ -289,17 +278,18 @@ sealed partial class Shell
         }
     }
 
-    void SelectApp(string id, string name)
+    void ApplyApplicationContext(Device target, JsonElement value, CancellationToken ct)
     {
-        if (device == null || ((device.AppId ?? "") == id && (device.AppName ?? "") == name)) return;
-        bool iconChanged = device.AppId != id;
-        if (iconChanged) CancelAppIcon();
-        if (id.Length > 0 && name.Length > 0) device.Titles[id] = name;
-        device.AppId = id.Length == 0 ? null : id;
-        device.AppName = id.Length == 0 ? null : name;
-        if (iconChanged && device.AppId != null && selection != null) LoadAppIcon(device, id, selection.Token);
+        var previous = target.Applications.Bar;
+        if (!target.Applications.ApplyContext(value)) return;
+        if (previous.DisplayId != target.AppId)
+        {
+            if (target.AppId is { } id) LoadAppIcon(target, id, ct);
+            else CancelAppIcon();
+        }
         Mirror();
-        RefreshInspector();
+        if (previous.DisplayId != target.AppId || previous.SelectedId != target.Applications.Bar.SelectedId)
+            RefreshInspector();
     }
 
     ContextMenu DeviceMenu(Device target)

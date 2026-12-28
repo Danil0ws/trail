@@ -2,8 +2,6 @@ namespace TrailDesktop;
 
 sealed partial class Shell
 {
-    internal static string OpenOperation(string presence) => presence == "not-running" ? "launch" : "activate";
-
     readonly Grid mirrorHost = new();
 
     void Mirror()
@@ -203,74 +201,110 @@ sealed partial class Shell
 
     FrameworkElement ApplicationPill(Device target)
     {
-        var name = target.AppName ?? T("application.context.picker");
-        var main = Tool(target.AppId == null ? "no-app" : "app", name, PickApp, true);
-        main.Padding = new Thickness(7, 0, 7, 0);
-        main.MinHeight = main.Height = 38;
-        main.VerticalContentAlignment = V.Center;
-        main.MaxWidth = Math.Clamp((detached?.ActualWidth is > 0 ? detached.ActualWidth : CenterWidth) - 176, 120, 340);
-        var extra = Tool("chevron-down", T("app_pill.switch"), () => { });
-        if (target.AppId is { } id)
+        var state = target.Applications.Bar;
+        var name = state.Title ?? T("application.context.picker");
+        var title = Txt(name, 14, true);
+        FrameworkElement icon = target.AppIcon is { } bitmap
+            ? new Image { Source = bitmap, Width = 22, Height = 22, Stretch = Stretch.Uniform }
+            : Icon(state.DisplayId == null ? "no-app" : "app", 22);
+        var picker = new Button
         {
-            string presence = target.Presence switch
+            Style = StyleOf("Flat"),
+            Content = Line(icon, title.MarginOf(8, 0, 10, 0), Icon("chevron-down", 12, Muted)),
+            Cursor = Cursors.Hand
+        };
+        picker.Height = 36;
+        picker.Padding = new Thickness(10, 0, 10, 0);
+        picker.ToolTip = state.DisplayId ?? T("application.context.picker_help");
+        Name(picker, name);
+        title.ToolTip = name;
+        picker.Click += (_, _) =>
+        {
+            if (!CanUse || target != device || target.Applications.Bar != state) return;
+            if (state.SelectedId is not { } id) { PickApp(); return; }
+            var menu = MenuOf(Option(T("app_pill.switch"), "apps", PickApp));
+            if (state.Presence != "not-running")
             {
-                "background" or "obscured" => "application.presence.background",
-                "not-running" => "application.presence.not_running",
-                "foreground" or "visible" => "application.presence.foreground",
-                _ => "application.context.foreground_hint"
-            };
-            var description = Stack(Txt(name, 13, true), Txt(T(presence), 11, false, Muted)).MarginOf(9);
-            description.MaxWidth = Math.Max(72, main.MaxWidth - 58);
-            var image = new Image { Width = 25, Height = 25, Stretch = Stretch.Uniform };
-            if (target.AppIcon != null)
-            {
-                image.Source = target.AppIcon;
-                main.Content = Line(image, description);
-            }
-            else main.Content = Line(Icon("app"), description);
-            main.ToolTip = id;
-            extra.Click += (_, _) =>
-            {
-                if (!CanUse || target != device) return;
-                void Open()
+                foreach (var operation in new[] { "relaunch", "terminate" })
                 {
-                    if (!CanUse || target != device || target.AppId != id) return;
-                    Execute(target, "/v0/application-operations",
-                        new { deviceId = target.Id, applicationId = id, operation = OpenOperation(target.Presence) });
-                }
-                var menu = MenuOf(Option(T("app_pill.switch"), "apps", PickApp),
-                    Option(T("app_pill.open"), "play", Open));
-                if (target.Presence != "not-running")
-                {
-                    foreach (var operation in new[] { "relaunch", "terminate" })
+                    string prefix = "app_pill." + operation;
+                    menu.Items.Add(Option(T(prefix), operation == "relaunch" ? "restart" : "stop", () =>
                     {
-                        string prefix = "app_pill." + operation;
-                        menu.Items.Add(Option(T(prefix), operation == "relaunch" ? "restart" : "stop", () =>
+                        if (!CanUse || target != device || selection == null || target.Applications.Bar != state) return;
+                        var token = selection.Token;
+                        var confirm = ActionButton(prefix + ".confirm", () =>
                         {
-                            if (!CanUse || target != device || selection == null) return;
-                            var token = selection.Token;
-                            var confirm = ActionButton(prefix + ".confirm", () =>
-                            {
-                                Dismiss();
-                                if (!token.IsCancellationRequested && CanUse && target.AppId == id)
-                                    Execute(target, "/v0/application-operations", new
-                                    {
-                                        deviceId = target.Id, applicationId = id,
-                                        operation = operation == "relaunch" ? "launch" : "terminate",
-                                        relaunch = operation == "relaunch"
-                                    });
-                            }, true);
-                            Dialog(T(prefix + ".title %@").Replace("%@", name), Txt(T(prefix + ".message")), confirm);
-                        }));
-                    }
+                            Dismiss();
+                            if (!token.IsCancellationRequested && CanUse && target.Applications.Bar.SelectedId == id)
+                                Execute(target, "/v0/application-operations", new
+                                {
+                                    deviceId = target.Id, applicationId = id,
+                                    operation = operation == "relaunch" ? "launch" : "terminate",
+                                    relaunch = operation == "relaunch"
+                                });
+                        }, true);
+                        Dialog(T(prefix + ".title %@").Replace("%@", name), Txt(T(prefix + ".message")), confirm);
+                    }));
                 }
-                Drop(extra, menu);
-            };
+            }
+            Drop(picker, menu);
+        };
+
+        var parts = new List<UIElement> { picker };
+        TextBlock? status = null;
+        Button? action = null;
+        if (state.Offer is { } offer)
+        {
+            parts.Add(Rule(true).Size(1, 16).Place(H.Center).MarginOf(3, 0, 9, 0));
+            var text = T(offer.LabelKey);
+            if (offer.HintName != null) text = text.Replace("%@", offer.HintName);
+            else parts.Add(Icon(offer.Operation == "activate" ? "in-background" : "stop", 16, Muted).MarginOf(0, 0, 6, 0));
+            status = Txt(text, 14, false, Muted);
+            status.ToolTip = text;
+            var key = offer.Operation == "select" ? "app_pill.switch" : "app_pill.open";
+            action = Btn(Txt(T(key), 14, true, AccentText), () =>
+            {
+                if (!CanUse || target != device || target.Applications.Bar != state) return;
+                Execute(target, "/v0/application-operations", new
+                {
+                    deviceId = target.Id, applicationId = offer.TargetId, operation = offer.Operation
+                });
+            }, T(key));
+            action.Height = 36;
+            if (offer.Operation == "select") action.ToolTip = T("application.context.foreground_hint");
+            parts.Add(status);
+            parts.Add(action);
         }
-        else extra.Click += (_, _) => PickApp();
-        var bar = ControlPill(main, extra);
+
+        var bar = ControlPill(parts.ToArray());
         bar.IsEnabled = CanUse;
-        return bar;
+        var fit = new Grid { Height = 44 };
+        fit.Children.Add(bar);
+        fit.SizeChanged += (_, e) =>
+        {
+            bool tight = e.NewSize.Width < 466;
+            picker.Padding = new Thickness(tight ? 5 : 10, 0, tight ? 5 : 10, 0);
+            title.FontSize = tight ? 13 : 14;
+            title.MaxWidth = double.PositiveInfinity;
+            if (status != null && action != null)
+            {
+                action.Padding = picker.Padding;
+                status.FontSize = title.FontSize;
+                status.MaxWidth = double.PositiveInfinity;
+            }
+
+            // Measure the complete pill with the active font, icon, and localized
+            // button. Only the two captions may shrink when the row overflows.
+            bar.Measure(new Size(double.PositiveInfinity, e.NewSize.Height));
+            double excess = Math.Ceiling(bar.DesiredSize.Width - e.NewSize.Width);
+            if (excess <= 0) return;
+            double nameWidth = title.DesiredSize.Width - title.Margin.Left - title.Margin.Right;
+            double hintWidth = status?.DesiredSize.Width ?? 0;
+            double budget = Math.Max(0, nameWidth + hintWidth - excess);
+            title.MaxWidth = Math.Min(nameWidth, Math.Max(budget - hintWidth, budget * .4));
+            if (status != null) status.MaxWidth = budget - title.MaxWidth;
+        };
+        return fit;
     }
 
     async void PickApp()
@@ -297,7 +331,6 @@ sealed partial class Shell
                     {
                         Dismiss();
                         if (ct.IsCancellationRequested || !CanUse || device != d) return;
-                        d.Titles[id] = title;
                         Execute(d, "/v0/application-operations", new { deviceId = d.Id, applicationId = id, operation = "select" });
                     });
                     choose.HorizontalContentAlignment = H.Left;

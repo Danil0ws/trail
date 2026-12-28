@@ -141,6 +141,14 @@ sealed partial class Shell
         var caption = Txt(label); caption.TextWrapping = TextWrapping.Wrap;
         return Row(caption.MarginOf(0, 4, 5, 4), right);
     }
+    internal static string? DeviceTime(JsonElement settings)
+    {
+        var zone = settings.Str("effectiveTimeZone");
+        if (settings.Field("deviceTime").Timestamp() is not { } instant ||
+            !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var deviceZone)) return null;
+        return TimeZoneInfo.ConvertTime(instant, deviceZone).ToString("t", LanguageCulture);
+    }
+
     static FrameworkElement Value(string label, string value) => Row(label, Txt(value, 14, false, Muted).MarginOf(0, 0, 5));
     FrameworkElement CopyRow(string label, string value, string help, bool secondary = false)
     {
@@ -447,9 +455,11 @@ sealed partial class Shell
                     Setting("info.regional.language", "languages", languageCodes, firstLanguage,
                         value => new { languages = languages.Prepend(value).Distinct().ToArray() }));
                 Section(clock, T("info.regional.date_time"),
-                    Setting("info.regional.time_zone", "timeZone", zones, effectiveZone,
-                        value => new { timeZone = new { identifier = value } }),
-                    Value(T("info.regional.time"), settings.Str("deviceTime")));
+                    effectiveZone.Length == 0
+                        ? Value(T("info.regional.time_zone"), T("tools.unknown"))
+                        : Setting("info.regional.time_zone", "timeZone", zones, effectiveZone,
+                            value => new { timeZone = new { identifier = value } }),
+                    Value(T("info.regional.time"), DeviceTime(settings) ?? T("tools.unknown")));
             });
         }
 
@@ -469,13 +479,13 @@ sealed partial class Shell
                     var id = app.Str("applicationId");
                     var title = app.Str("name");
                     var launch = Send("apps.open", "application-operations",
-                        () => new { deviceId, applicationId = id, operation = "launch" },
-                        _ => shell.SelectApp(id, title));
+                        () => new { deviceId, applicationId = id, operation = "launch" });
                     var name = Btn(Stack(Txt(title, 14, true), Txt(id, 12, false, Muted)),
-                        () => shell.SelectApp(id, title), T("application.context.picker"));
+                        () => _ = Post("application-operations", new { deviceId, applicationId = id, operation = "select" }),
+                        T("application.context.picker"));
                     name.IsEnabled = CanChange;
                     name.HorizontalContentAlignment = H.Left;
-                    list.Items.Add(new ListBoxItem { Content = Row(name, launch), IsSelected = id == applicationId });
+                    list.Items.Add(new ListBoxItem { Content = Row(name, launch), IsSelected = id == target.Applications.Bar.SelectedId });
                 }
             }
             query.TextChanged += (_, _) => Filter();

@@ -47,6 +47,7 @@ internal static class UI
     };
 
     public static string LabelOrDefault(string key, string fallback) => Strings.ContainsKey(key) ? T(key) : T(fallback);
+    public static CultureInfo LanguageCulture => CultureInfo.GetCultureInfo(Language);
     public static string T(string key) => Local(key, Language);
     public static string Local(string key, string lang) =>
         Strings[key].GetProperty(lang).GetProperty("stringUnit").GetProperty("value").GetString()!;

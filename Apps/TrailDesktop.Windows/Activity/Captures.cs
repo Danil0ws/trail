@@ -226,7 +226,7 @@ sealed partial class Shell
             foreach (var day in rows.GroupBy(item => CaptureDate(item)?.Date))
             {
                 var heading = day.Key == DateTime.Today ? T("captures.today") :
-                    day.Key == DateTime.Today.AddDays(-1) ? T("captures.yesterday") : day.Key?.ToShortDateString();
+                    day.Key == DateTime.Today.AddDays(-1) ? T("captures.yesterday") : day.Key?.ToString("d", LanguageCulture);
                 if (heading != null) grid.Children.Add(Txt(heading, 16, true).MarginOf(5, 16, 0, 9));
                 var tiles = new WrapPanel();
                 foreach (var item in day) tiles.Children.Add(CaptureTile(item, layout));
@@ -258,20 +258,7 @@ sealed partial class Shell
         return Above(Stack(header, Rule()), layout).Fill(Layer);
     }
 
-    static readonly DateTimeOffset CaptureEpoch = new(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
-    internal static DateTime? CaptureDate(JsonElement item)
-    {
-        var date = item.Field("createdAt");
-        if (date.ValueKind == JsonValueKind.String && date.TryGetDateTimeOffset(out var timestamp))
-            return timestamp.LocalDateTime;
-        // Gallery snapshots also carry Foundation dates in seconds since 2001 UTC.
-        if (date.ValueKind == JsonValueKind.Number && date.TryGetDouble(out var seconds) &&
-            seconds >= (DateTimeOffset.MinValue - CaptureEpoch).TotalSeconds &&
-            seconds < (DateTimeOffset.MaxValue - CaptureEpoch).TotalSeconds)
-            return CaptureEpoch.AddSeconds(seconds).LocalDateTime;
-        return null;
-    }
+    internal static DateTime? CaptureDate(JsonElement item) => item.Field("createdAt").Timestamp()?.LocalDateTime;
 
     internal static TimeSpan? CaptureDuration(JsonElement item)
     {
@@ -340,7 +327,7 @@ sealed partial class Shell
         var title = Txt(CaptureApp(item), 13, true);
         title.MaxWidth = 143;
         string description = item.Str("deviceName");
-        if (CaptureDate(item) is DateTime taken) description += " · " + taken.ToShortTimeString();
+        if (CaptureDate(item) is DateTime taken) description += " · " + taken.ToString("t", LanguageCulture);
         var detail = Txt(description, 12, false, Muted);
         detail.MaxWidth = 146;
         var face = Layers(tile);
@@ -429,11 +416,11 @@ sealed partial class Shell
             }
             Fact("captures.info.device", item.Str("deviceName"));
             Fact("captures.info.app", CaptureApp(item));
-            if (CaptureDate(item) is DateTime taken) Fact("captures.info.date", taken.ToString("g"));
+            if (CaptureDate(item) is DateTime taken) Fact("captures.info.date", taken.ToString("g", LanguageCulture));
             var image = item.Field("image");
             if (!video) Fact("captures.info.screen", image.Field("width") + " × " + image.Field("height"));
             if (video && CaptureDuration(item) is TimeSpan duration)
-                Fact("captures.info.duration", duration.ToString("g"));
+                Fact("captures.info.duration", duration.ToString("g", LanguageCulture));
             footer.Children.Add(Stack(Txt(T("captures.info"), 14, true).MarginOf(0, 14, 0, 6), Box(info, CardFill, 6, Edge)));
         }
         var details = new DockPanel();

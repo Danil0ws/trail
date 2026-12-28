@@ -14,6 +14,24 @@ sealed class TrailException(string code) : Exception(code)
 
 static class Wire
 {
+    static readonly DateTimeOffset FoundationEpoch = new(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    // WebSocket snapshots may encode a Foundation date as seconds since 2001 UTC.
+    public static DateTimeOffset? Timestamp(this JsonElement date)
+    {
+        if (date.ValueKind == JsonValueKind.String)
+        {
+            // An offset-free value would silently inherit the computer's time zone.
+            if (!date.TryGetDateTime(out var parsed) || parsed.Kind == DateTimeKind.Unspecified) return null;
+            return date.TryGetDateTimeOffset(out var timestamp) ? timestamp : null;
+        }
+        if (date.ValueKind == JsonValueKind.Number && date.TryGetDouble(out double seconds) &&
+            seconds >= (DateTimeOffset.MinValue - FoundationEpoch).TotalSeconds &&
+            seconds < (DateTimeOffset.MaxValue - FoundationEpoch).TotalSeconds)
+            return FoundationEpoch.AddSeconds(seconds);
+        return null;
+    }
+
     public static JsonElement Field(this JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var field) ? field : default;
 

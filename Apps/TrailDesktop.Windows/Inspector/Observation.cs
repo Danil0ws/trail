@@ -91,11 +91,12 @@ sealed partial class Shell
                     reports.Children.Add(empty.Place(H.Center).MarginOf(0, 65));
                     return;
                 }
-                foreach (var item in records.Values.OrderByDescending(c => c.Str("occurredAt")).Take(50))
+                foreach (var item in records.Values.OrderByDescending(c => c.Field("occurredAt").Timestamp()).Take(50))
                 {
                     var frameRows = item.Items("frames").Select(frame => frame.Str("symbol"))
                         .Where(name => name.Length > 0).Select(x => ToolNote(x).MarginOf(8, 4, 8, 4));
-                    var stack = new Expander { Header = item.Str("occurredAt"), Content = Stack(frameRows.ToArray()) };
+                    var date = item.Field("occurredAt").Timestamp()?.LocalDateTime.ToString("g", LanguageCulture);
+                    var stack = new Expander { Header = date ?? T("tools.unknown"), Content = Stack(frameRows.ToArray()) };
                     var slot = Stack();
                     reports.Children.Add(slot);
                     Section(slot, item.Str("processName"), ToolNote(item.Str("message")).MarginOf(13, 8, 13, 8), stack);
@@ -117,7 +118,7 @@ sealed partial class Shell
                 var update = message.Field("event").Field("crash");
                 if (!Filter(update)) return;
                 records[update.Str("id")] = update;
-                if (records.Count > 100) records.Remove(records.Values.MinBy(c => c.Str("occurredAt")).Str("id"));
+                if (records.Count > 100) records.Remove(records.Values.MinBy(c => c.Field("occurredAt").Timestamp()).Str("id"));
                 Render();
             }
             _ = Run(() => target.Api.ObserveAsync([new { topic = "crashes" }], Receive, token), token);

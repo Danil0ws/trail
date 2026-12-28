@@ -4,6 +4,66 @@ using System.Windows.Media.Imaging;
 
 namespace TrailDesktop;
 
+internal readonly record struct AppOffer(string LabelKey, string Operation, string TargetId, string? HintName = null);
+
+internal readonly record struct AppBar(string? DisplayId, string? Title, string? SelectedId,
+    string? Presence, AppOffer? Offer);
+
+// An observation can name the app above the mirror. Only a selection from
+// the daemon makes it the target of lifecycle actions.
+internal sealed class AppContextState
+{
+    readonly Dictionary<string, (string Name, bool System)> inventory = new();
+    string? selected, observed, hint, presence;
+    public AppBar Bar { get; private set; }
+
+    public bool ApplyContext(JsonElement snapshot)
+    {
+        var state = snapshot.Field("applicationPresence");
+        selected = snapshot.Str("selectedApplicationId") is { Length: > 0 } id ? id : null;
+        observed = state.Str("observedApplicationId") is { Length: > 0 } app ? app :
+            snapshot.Str("surfaceApplicationId") is { Length: > 0 } surface ? surface : null;
+        var suggestion = state.Field("hint").Str("applicationId");
+        hint = suggestion.Length > 0 && suggestion != selected ? suggestion : null;
+        presence = selected == null ? null : state.Str("presence");
+        if (presence == "") presence = "unknown";
+        return Update();
+    }
+
+    public bool UpdateInventory(JsonElement data)
+    {
+        inventory.Clear();
+        foreach (var app in data.Items("applications"))
+            inventory[app.Str("applicationId")] = (app.Str("name"), app.Flag("system"));
+        return Update();
+    }
+
+    bool Update()
+    {
+        var id = selected ?? observed;
+        var name = id != null && inventory.TryGetValue(id, out var app) ? app.Name : id;
+        var next = new AppBar(id, name, selected, presence, Offer());
+        if (next == Bar) return false;
+        Bar = next;
+        return true;
+    }
+
+    AppOffer? Offer()
+    {
+        if (selected == null) return null;
+        if (hint != null && inventory.TryGetValue(hint, out var app) && !app.System)
+            return new("app_pill.hint %@", "select", hint, app.Name);
+
+        return presence switch
+        {
+            "background" => new("application.presence.background", "activate", selected),
+            "not-running" => new("application.presence.not_running", "launch", selected),
+            "unknown" when hint != null => new("application.presence.background", "launch", selected),
+            _ => null
+        };
+    }
+}
+
 sealed partial class Shell
 {
     async Task WatchCatalogAsync(Device d, CancellationToken ct)
@@ -14,17 +74,8 @@ sealed partial class Shell
             {
                 if (ct.IsCancellationRequested || device != d) return;
                 var state = change.Field("value");
-                if (state.Str("state") == "unavailable") return;
                 var apps = state.Str("state") == "available" ? state.Field("data") : state;
-                if (apps.Field("applications").ValueKind != JsonValueKind.Array) return;
-                d.Titles.Clear();
-                foreach (var installed in apps.Items("applications"))
-                    d.Titles[installed.Str("applicationId")] = installed.Str("name");
-                if (d.AppId != null && d.Titles.TryGetValue(d.AppId, out var name) && name != d.AppName)
-                {
-                    d.AppName = name;
-                    Mirror();
-                }
+                if (d.Applications.UpdateInventory(apps)) Mirror();
             }, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

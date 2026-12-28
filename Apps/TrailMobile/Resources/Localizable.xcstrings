@@ -1641,13 +1641,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Device platform"
+            "value": "Device Platform"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plataforma do dispositivo"
+            "value": "Plataforma do Dispositivo"
           }
         },
         "zh-Hans": {
@@ -8028,19 +8028,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is using"
+            "value": "%@ is using this device"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ está usando"
+            "value": "%@ está usando este dispositivo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@正在使用"
+            "value": "%@正在使用此设备"
           }
         }
       }
@@ -11750,6 +11750,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "一个场景最多有%lld个变量。"
+          }
+        }
+      }
+    },
+    "error.app_data_container_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app has no data to show."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este app não tem dados para mostrar."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此App没有可显示的数据。"
           }
         }
       }

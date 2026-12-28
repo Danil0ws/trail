@@ -4491,13 +4491,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select active app"
+            "value" : "Select Active App"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selecionar app ativo"
+            "value" : "Selecionar App Ativo"
           }
         },
         "zh-Hans" : {
@@ -12657,19 +12657,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ is using"
+            "value" : "%@ is using this device"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ está usando"
+            "value" : "%@ está usando este dispositivo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@正在使用"
+            "value" : "%@正在使用此设备"
           }
         }
       }
@@ -15615,13 +15615,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Device platform"
+            "value" : "Device Platform"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plataforma do dispositivo"
+            "value" : "Plataforma do Dispositivo"
           }
         },
         "zh-Hans" : {
@@ -17421,6 +17421,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此功能在此设备上不可用。"
+          }
+        }
+      }
+    },
+    "error.app_data_container_missing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This app has no data to show."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este app não tem dados para mostrar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此App没有可显示的数据。"
           }
         }
       }
@@ -38227,6 +38250,144 @@
         }
       }
     },
+    "performance.diagnostic.ios_performance_connections_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The simulator didn’t report the network connections of this process."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O simulador não informou as conexões de rede deste processo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器未报告此进程的网络连接。"
+          }
+        }
+      }
+    },
+    "performance.diagnostic.ios_performance_frames_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail can’t measure frame times for individual apps in the simulator."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No simulador, o Trail não consegue medir o tempo de frame de cada app."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail无法在模拟器中测量每个App的帧时间。"
+          }
+        }
+      }
+    },
+    "performance.diagnostic.ios_performance_hang_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail can’t detect main thread hangs in the simulator."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No simulador, o Trail não consegue detectar travamentos da thread principal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail无法在模拟器中检测主线程卡顿。"
+          }
+        }
+      }
+    },
+    "performance.diagnostic.ios_performance_memory_footprint_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The simulator didn’t report the physical memory footprint of this process."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O simulador não informou o uso de memória física deste processo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器未报告此进程的物理内存占用。"
+          }
+        }
+      }
+    },
+    "performance.diagnostic.ios_performance_network_throughput_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail can’t measure network throughput for individual processes in the simulator."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No simulador, o Trail não consegue medir a taxa de transferência de rede por processo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trail无法在模拟器中测量每个进程的网络吞吐量。"
+          }
+        }
+      }
+    },
+    "performance.diagnostic.ios_performance_threads_unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The simulator didn’t report all thread counts for this process."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O simulador não informou todas as contagens de threads deste processo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器未报告此进程的所有线程计数。"
+          }
+        }
+      }
+    },
     "performance.disk.read_rate" : {
       "localizations" : {
         "en" : {
@@ -44015,13 +44176,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nearby requests paused"
+            "value" : "Nearby Requests Paused"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pedidos por perto pausados"
+            "value" : "Pedidos por Perto Pausados"
           }
         },
         "zh-Hans" : {
@@ -52981,13 +53142,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "all off"
+            "value" : "All Off"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "todos desativados"
+            "value" : "Todos Desativados"
           }
         },
         "zh-Hans" : {
@@ -53004,13 +53165,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "all on"
+            "value" : "All On"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "todos ativados"
+            "value" : "Todos Ativados"
           }
         },
         "zh-Hans" : {
@@ -53027,13 +53188,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld off"
+            "value" : "%lld Off"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld desativados"
+            "value" : "%lld Desativados"
           }
         },
         "zh-Hans" : {
@@ -54844,13 +55005,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Approval required in System Settings"
+            "value" : "Approval Required in System Settings"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprovação necessária em Ajustes do Sistema"
+            "value" : "Aprovação Necessária em Ajustes do Sistema"
           }
         },
         "zh-Hans" : {
@@ -54936,13 +55097,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Devices started by Trail"
+            "value" : "Devices Started by Trail"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dispositivos que o Trail ligou"
+            "value" : "Dispositivos Ligados pelo Trail"
           }
         },
         "zh-Hans" : {
